@@ -46,7 +46,16 @@ export function reception(message: string, previous = "") {
   const id = service(q) ?? (/^a (kolik|cena)/.test(q) ? service(normalize(previous.split("\n")[0])) : undefined);
   const price = /\b(cen[aiuyok]\w*|kolik (to |u vas )?(stoji|zaplatim|vyjde)|stoji|ceny|cen)\b/.test(q);
   const simple = /^(masaz[e]?|fyzio(terapie)?|manualni terapie|kraniosakralni terapie|inbody|kuba|radim|martina|ondra|trenink|kinesiotaping|tejpovani)$/.test(q);
-  if (price || (id && simple)) {
+  if (!price && /co (si |mam |si mam )?(vzit (s sebou|na sebe|na masaz|na terapii)|prinest|s sebou|na sebe)|s sebou|jak se .*priprav.*(navstev|terapi|masaz|cvicen|trenink|fyzio)|jak se oble|co me ceka|prvn[iy] (navstev|terapi|konzultac)/.test(q)
+      && !/termin|rezerv|objedna|volno|poukaz|zrus|storno|lek(y|u|em)?\b|tablet|bolest|operac/.test(q)) {
+    const note = id === "manualni-terapie" ? PRICING_DATA.find(p => p.id === id)?.note : "";
+    return answer((note ? note + "\n" : "") +
+      "Vezměte si pohodlné oblečení, ve kterém se můžete volně hýbat. Pokud máte k potížím lékařskou zprávu, můžete ji přinést s sebou. Do chatu ji prosím neposílejte.",
+      ["Kde vás najdu?", "Ceník", "Kontakt"]);
+  }
+  if (/poukaz|voucher|darkovy certifikat/.test(q) && !price)
+    return answer("S nákupem nebo platností poukazu vám poradí tým Remedy. Pokud už poukaz máte, obraťte se přímo na toho, kdo ho vystavil.\n" + contact, ["Kontakt", "Ceník"]);
+  if (price || (id && simple) || (id && /jak dlouho|kolik minut|delka|kdo dela|kdo provadi/.test(q))) {
     const item = PRICING_DATA.find(p => p.id === id);
     if (!item) return answer("Ceny podle služby a délky najdete v ceníku. Která služba vás zajímá?\n" + list, ["Masáž", "Fyzioterapie", "Manuální terapie"]);
     const rows = item.prices.map(p => p.label + " – " + p.price);
