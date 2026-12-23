@@ -52,8 +52,29 @@ function loadDay(date: string) {
   const result = callClubspireApi("/api/1.0/timeline/day?date=" + date).then(r => {
     if (r?.exception) throw Error(String(r.exception).includes("Auth failed") ? "auth" : "network");
     if (r?.error) throw Error([401,403].includes(r.error) ? "access" : r.error === 429 ? "busy" : "date");
-    if (!Array.isArray(r?.data)) throw Error("format");
-    return readDay(r.data,date);
+    const status = Number(r?.message?.httpStatus ?? 200);
+    if (status === 401 || status === 403) throw Error("access");
+    if (status >= 400) throw Error("date");
+    if (r?.data === null) return [];
+    // Some releases wrap days in an object. Accept only named timetable resources.
+    const resources: Resource[] = [];
+    function collect(node: unknown, depth: number) {
+      if (!node || typeof node !== "object" || depth > 10) return;
+      if (Array.isArray(node)) {
+        for (const child of node) collect(child,depth+1);
+        return;
+      }
+      const record = node as Record<string,unknown>;
+      if (typeof record.name === "string" && Array.isArray(record.hours)) {
+        resources.push(record as Resource);
+        return;
+      }
+      for (const child of Object.values(record)) collect(child,depth+1);
+    }
+    const root = r?.data ?? r;
+    collect(root,0);
+    if (!resources.length && !Array.isArray(root)) throw Error("format");
+    return readDay([{tabs:[{objects:resources}]}],date);
   });
   days.set(date,{until:now+15000,result});
   return result;
@@ -74,7 +95,7 @@ async function scan(people: Person[], minutes: number, signal: AbortSignal) {
     const batch = await Promise.all(dates.map(async date=>{
       try { return await loadDay(date); }
       catch (e) {
-        if (!(e instanceof Error) || !["date","format"].includes(e.message) || ++bad >= 8) throw e;
+        if (!(e instanceof Error) || !["date","format"].includes(e.message) || ++bad >= 22) throw e;
         return [];
       }
     }));
