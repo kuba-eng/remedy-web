@@ -1,0 +1,64 @@
+import { PRICING_DATA } from "@/data/pricing";
+import { TEAM_DATA } from "@/data/team";
+
+const contact = "[Kontakty Remedy](https://www.remedy.cz/#kontakt)";
+const list = "[Celý ceník](https://www.remedy.cz/cenik)";
+const booking = "[Ověřit volné termíny](https://rezervace.remedy.cz/)";
+const team = TEAM_DATA.map(m => m.name + " – " + m.role).join("\n");
+const phone = "+420 777 868 636";
+const options = ["Ceník", "Kontakt", "Vybrat terapeuta"];
+
+export const unavailable = {
+  reply: "Na tento dotaz teď nedokážu spolehlivě odpovědět. Napište nám na info@remedy.cz nebo zavolejte na " + phone + ".\n" + contact,
+  actions: options, needsHuman: true
+};
+
+export function usableReply(s: unknown): s is string {
+  return typeof s === "string" && !!s.trim() &&
+    !/not supported when using|codex-mini|chatgpt account|openclaw|model.{0,80}(unsupported|not supported|not found)|rate limit|quota exceeded|unauthorized|authentication failed|^error[: ]|odpověď vygenerována bez obsahu|⚠️.*agent failed/i.test(s);
+}
+
+const normalize = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+  .replace(/[^a-z0-9]+/g, " ").trim();
+
+function service(q: string) {
+  if (/kranio|ondr/.test(q)) return "kranio";
+  if (/inbody|in body/.test(q)) return "diagnostika";
+  if (/tejp|taping/.test(q)) return "taping";
+  if (/trenink|cvicen/.test(q)) return /pro dva|dvojic/.test(q) ? "trening-pair" : "trening-indiv";
+  if (/masaz|martin/.test(q)) return "masaz";
+  if (/fyzio|radim/.test(q)) return "fyzio";
+  if (/manualni|kub[aoeuy]|jakub/.test(q)) return "manualni-terapie";
+}
+
+export function reception(message: string, previous = "") {
+  const q = normalize(message);
+  const answer = (reply: string, actions = options) => ({reply, actions});
+  if (/^(ahoj|dobry den|dobry vecer|zdravim|cau|hello|dobry den vavrinci)$/.test(q))
+    return answer("Dobrý den, tady Vavřinec z Remedy. 🦥 Můžu poradit s výběrem terapeuta, cenou nebo cestou k nám.");
+  if (/^(dekuji|dekuju|diky|moc diky|dik|diky moc)$/.test(q)) return answer("Rádo se stalo! 🦥");
+  if (/\b(adres\w*|kde (vas |se |presne )*(najd\w*|sidli\w*|jste|nachazite)|jak se k vam dostanu|poloha|lokace)\b/.test(q))
+    return answer("Najdete nás na adrese Doležalovo náměstí 73/2, 591 01 Žďár nad Sázavou.\n[Mapa a kontakty](https://www.remedy.cz/#kontakt)");
+  if (/oteviraci|otviraci|otevreno|otevirate|ordina[c]ni|zavirate|provozni doba/.test(q))
+    return answer("Máme otevřeno od pondělí do pátku podle objednání. Přesný čas si prosím domluvte předem.\n" + booking);
+  if (/\b(kontakt\w*|telefo\w*|zavolat|cislo|e ?mail\w*|mail|spojit)\b/.test(q))
+    return answer("E-mail: info@remedy.cz\nKuba: " + phone + "\nRadim: +420 776 274 111\nMartina: +420 608 314 451\nOndra: +420 731 312 777\n" + contact);
+  const id = service(q);
+  const price = /\b(cen[aiuyok]\w*|cenik|kolik (to |u vas )?(stoji|zaplatim|vyjde)|stoji|ceny|cen)\b/.test(q);
+  const followup = previous.includes("Ceny podle služby") || previous.includes(list);
+  if (price || (id && followup && /^(masaz|fyzioterapie|manualni terapie|kraniosakralni terapie|inbody|kuba|radim|martina|ondra|trenink|kinesiotaping)$/.test(q))) {
+    const item = PRICING_DATA.find(p => p.id === id);
+    if (!item) return answer("Ceny podle služby a délky najdete v ceníku. Která služba vás zajímá?\n" + list, ["Masáž", "Fyzioterapie", "Manuální terapie"]);
+    return answer(item.title + " · " + item.subtitle + "\n" +
+      item.prices.map(p => p.label + " – " + p.price).join("\n") + "\n" + list, ["Volný termín", "Kontakt"]);
+  }
+  if (/termin|objedna|rezerv|volno|volny cas|kdy mate cas/.test(q))
+    return answer("Aktuální dostupnost najdete přímo v kalendáři Remedy. Vyberte službu a terapeuta. Zprávou v chatu termín nevzniká.\n" + booking, ["Vybrat terapeuta", "Kontakt"]);
+  if (/vybrat terapeut|kdo u vas|vas tym|kdo pracuje|ke komu|koho vybrat|jake sluzby|co nabizite|^terapeut|^sluzby/.test(q))
+    return answer(team + "\n[Náš tým](https://www.remedy.cz/#tym)", ["Volný termín", "Ceník", "Kontakt"]);
+  if (id && /^(masaz[e]?|fyzio(terapie)?|manualni terapie|kraniosakralni terapie|inbody|kuba|radim|martina|ondra|trenink|kinesiotaping)$/.test(q)) {
+    const item = PRICING_DATA.find(p => p.id === id);
+    if (item) return answer(item.title + " – " + item.subtitle + "\n" + item.prices.map(p => p.label + " – " + p.price).join("\n") + "\n" + list + "\n" + booking);
+  }
+  return null;
+}

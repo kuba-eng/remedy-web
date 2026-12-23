@@ -37,6 +37,8 @@ type ChatMessage = {
 const DEFAULT_QUICK_ACTIONS = [
   "Vybrat terapeuta",
   "Volný termín",
+  "Ceník",
+  "Kontakt",
 ];
 
 const INITIAL_MESSAGES: ChatMessage[] = [
@@ -53,13 +55,13 @@ function useRemedyChatSession() {
   const [sessionId, setSessionId] = useState<string>("");
 
   useEffect(() => {
-    const storedId = localStorage.getItem("remedy_chat_session_id_final");
-    if (storedId) {
-      setSessionId(storedId);
-    } else {
-      const newId = crypto.randomUUID();
-      localStorage.setItem("remedy_chat_session_id_final", newId);
-      setSessionId(newId);
+    const fresh = crypto.randomUUID();
+    try {
+      const id = sessionStorage.getItem("remedy_chat_session") || fresh;
+      sessionStorage.setItem("remedy_chat_session", id);
+      setSessionId(id);
+    } catch {
+      setSessionId(fresh);
     }
   }, []);
 
@@ -124,11 +126,12 @@ export function RemedyChatWidget() {
     setInput("");
     setIsTyping(true);
 
-    // 2. Odeslání dotazu na API
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 13000);
     try {
       const payload: ChatRequest = {
         message: value,
-        history: messages.map(m => ({ role: m.role, text: m.text })),
+        history: messages.slice(-8).map(m => ({ role: m.role, text: m.text })),
         sessionId: sessionId || crypto.randomUUID(),
         page: typeof window !== "undefined" ? window.location.pathname : "/",
         locale: "cs",
@@ -139,6 +142,7 @@ export function RemedyChatWidget() {
 
       const res = await fetch("/api/chat", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
@@ -148,6 +152,7 @@ export function RemedyChatWidget() {
       }
 
       const data: ChatResponse = await res.json();
+      if (typeof data?.reply !== "string" || !data.reply.trim()) throw new Error("Empty reply");
 
       // 3. Zobrazení odpovědi od serveru
       setMessages((prev) => [
@@ -168,10 +173,11 @@ export function RemedyChatWidget() {
         {
           id: crypto.randomUUID(),
           role: "assistant",
-          text: "Teď se mi nepodařilo odpovědět. Zkuste to prosím znovu.",
+          text: "Spojení se přerušilo. Zkuste to znovu nebo nám napište na info@remedy.cz. [Kontakty Remedy](https://www.remedy.cz/#kontakt)",
         },
       ]);
     } finally {
+      window.clearTimeout(timer);
       setIsTyping(false);
     }
   }
@@ -192,7 +198,7 @@ export function RemedyChatWidget() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }} 
-            className="w-[calc(100vw-3rem)] sm:w-[380px] md:w-[420px] origin-bottom-right overflow-hidden rounded-[28px] border border-white/5 bg-[#0A0A0A] text-white shadow-[0_24px_80px_rgba(0,0,0,0.6)] ring-1 ring-white/10"
+            className="flex flex-col max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] sm:w-[380px] md:w-[420px] origin-bottom-right overflow-hidden rounded-[28px] border border-white/5 bg-[#0A0A0A] text-white shadow-[0_24px_80px_rgba(0,0,0,0.6)] ring-1 ring-white/10"
           >
             {/* Header */}
             <div className="border-b border-white/10 bg-gradient-to-br from-white/[0.04] to-transparent p-5">
@@ -221,10 +227,10 @@ export function RemedyChatWidget() {
             </div>
 
             {/* Chat Area */}
-            <div className="flex flex-col h-[340px] md:h-[380px] bg-gradient-to-b from-transparent to-black/40">
+            <div className="flex min-h-0 flex-col h-[380px] md:h-[420px] bg-gradient-to-b from-transparent to-black/40">
               
               {/* Messages List */}
-              <div className="flex-1 space-y-4 overflow-y-auto p-5 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-white/10">
+              <div role="log" aria-live="polite" aria-label="Konverzace" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-white/10">
                  
                 {messages.map((message) => {
                   const isAssistant = message.role === "assistant";
@@ -302,7 +308,7 @@ export function RemedyChatWidget() {
                   onKeyDown={handleKeyDown}
                   disabled={isTyping}
                   placeholder="Napište nám svůj dotaz..."
-                  className="min-h-[48px] max-h-[120px] flex-1 resize-none rounded-2xl border border-white/10 bg-white/5 px-4 py-3.5 text-[14px] text-white outline-none placeholder:text-neutral-500 focus:border-[#D9F99D]/50 focus:bg-white/10 transition-colors normal-case-important disabled:opacity-50"
+                  className="min-w-0 min-h-[48px] max-h-[120px] flex-1 resize-none rounded-2xl border border-white/10 bg-white/5 px-4 py-3.5 text-[14px] text-white outline-none placeholder:text-neutral-500 focus:border-[#D9F99D]/50 focus:bg-white/10 transition-colors normal-case-important disabled:opacity-50"
                 />
                 <button
                   type="button"
@@ -316,7 +322,7 @@ export function RemedyChatWidget() {
               </div>
 
               <p className="mt-3 text-center text-[11px] leading-tight text-neutral-500">
-                Pokud nebude možné odpovědět hned, navážeme přes rezervaci.
+                Do chatu prosím nepište citlivé zdravotní údaje.
               </p>
             </div>
           </motion.div>
