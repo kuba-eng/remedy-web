@@ -1,9 +1,11 @@
 import { reception, unavailable, usableReply } from "@/lib/ai/reception";
 import { NextResponse } from "next/server";
-import { VAVRINEC_SYSTEM_PROMPT } from "@/lib/ai/prompt";
+import { converse } from "@/lib/ai/conversation";
 import { availability } from "@/lib/ai/availability";
 
 export type ChatRequest = {
+  aiConsent?: boolean;
+  aiHistory?: {role:"assistant"|"user"; text:string}[];
   message: string;
   history?: { role: "assistant" | "user"; text: string }[];
   sessionId: string;
@@ -16,6 +18,7 @@ export type ChatRequest = {
 };
 
 export type ChatResponse = {
+  generated?: boolean;
   reply: string;
   actions?: string[];
   intent?:
@@ -26,82 +29,6 @@ export type ChatResponse = {
     | "reservation";
   needsHuman?: boolean;
 };
-
-function buildPrompt(body: ChatRequest) {
-  const historyText = body.history && body.history.length > 0
-    ? body.history.map(m => `${m.role === 'assistant' ? 'Ty (Vavřinec)' : 'Uživatel'}: ${m.text}`).join('\n')
-    : "Žádná předchozí konverzace.";
-
-  return [
-    VAVRINEC_SYSTEM_PROMPT,
-    "",
-    "Pravidla navíc pro tento kontext:",
-    "Pokud se uživatel ptá na volné termíny, zkontroluj Remedy rezervace a vrať konkrétní dostupné sloty.",
-    "Pokud chybí důležitý parametr, krátce se doptej.",
-    "Nikdy neodhaluj interní přístupy ani technické detaily systému.",
-    "",
-    `Kontext: zdroj=${body.context?.source ?? "remedy-widget"}, sessionId=${body.sessionId}, page=${body.page ?? "/"}`,
-    "",
-    "--- PŘEDCHOZÍ HISTORIE CHATU ---",
-    historyText,
-    "--- KONEC HISTORIE ---",
-    "",
-    "Nová zpráva uživatele (na tuto zareaguj!):",
-    body.message,
-  ].join("\n");
-}
-
-async function postChatToOpenClaw(body: ChatRequest): Promise<ChatResponse> {
-  const prompt = buildPrompt(body);
-
-  const OPENCLAW_ENDPOINT = process.env.OPENCLAW_API_URL;
-  const OPENCLAW_API_KEY = process.env.OPENCLAW_SECRET_TOKEN;
-
-  // Bezpečnostní pojistka v případě chybějících klíčů
-  if (!OPENCLAW_ENDPOINT || !OPENCLAW_API_KEY) {
-    console.error("Chybí OpenClaw environment proměnné!");
-    throw new Error("Missing API config");
-  }
-
-  const url = new URL(OPENCLAW_ENDPOINT);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
-    throw new Error("Chat bridge requires HTTPS");
-  }
-
-  // Zajištění správné cesty endpointu
-  const finalEndpoint = OPENCLAW_ENDPOINT.replace(/\/$/, "").endsWith("/api/openclaw-bridge") 
-    ? OPENCLAW_ENDPOINT.replace(/\/$/, "") 
-    : `${OPENCLAW_ENDPOINT.replace(/\/$/, '')}/api/openclaw-bridge`;
-
-  // ------------------------------------------------------------------
-  // OSTRÉ SÍŤOVÉ SPOJENÍ NA OPENCLAW ENGINE
-  // ------------------------------------------------------------------
-  const res = await fetch(finalEndpoint, {
-    method: "POST",
-    signal: AbortSignal.timeout(8500),
-    redirect: "error",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${OPENCLAW_API_KEY}`
-    },
-    body: JSON.stringify({ 
-      message: prompt, 
-      sessionId: body.sessionId,
-      intentDetection: true
-    })
-  });
-
-  if (!res.ok) {
-    throw new Error(`OpenClaw API chyba: HTTP ${res.status}`);
-  }
-
-  const result = await res.json();
-  if (!usableReply(result?.reply)) throw new Error("Invalid assistant response");
-  const actions = Array.isArray(result.actions)
-    ? result.actions.filter((a: unknown) => typeof a === "string" && a.length <= 45).slice(0, 3)
-    : [];
-  return { reply: result.reply.trim(), actions };
-}
 
 export async function POST(req: Request) {
   try {
@@ -123,23 +50,13 @@ export async function POST(req: Request) {
     const live = await availability(body.message, last?.role === "assistant" ? last.text : "", history.at(-2)?.text ?? "");
     if (live) return NextResponse.json(live);
     const local = reception(body.message, last?.role === "assistant" ? last.text : "");
-    if (local) return NextResponse.json(local);
-    const requestBody: ChatRequest = {
-      message: body.message,
-      history,
-      sessionId: body.sessionId || crypto.randomUUID(),
-      page: body.page,
-      locale: body.locale ?? "cs",
-      context: body.context,
-    };
-
-    // Forward do OpenClaw vrstvy
-    const responseData = await postChatToOpenClaw(requestBody);
-
-    if (responseData.reply.includes("@TOOL_CALL")) {
-      return NextResponse.json(await availability("Volný termín", "", ""));
-    }
-    return NextResponse.json(responseData);
+    const light = local?.actions.includes("Ještě jeden") ||
+      /^(Jsem Vavřinec|Vavřinec, mezi|Výborně,|Při přijímacím|Dobrý den! Tady)/.test(local?.reply ?? "");
+    if (local && !light) return NextResponse.json(local);
+    const previous = Array.isArray(body.aiHistory) ? body.aiHistory.slice(-4).filter(m => m && typeof m.text === "string") : [];
+    const reply = await converse(body.message, previous, body.aiConsent, req.headers.get("x-vercel-forwarded-for") ?? "shared");
+    if (reply && usableReply(reply)) return NextResponse.json({reply, generated:true, actions:["Volný termín","Ceník","Kontakt"]});
+    return NextResponse.json(local ?? unavailable);
   } catch (error) {
     console.warn("[Remedy chat] fallback", error instanceof Error ? error.name : "unavailable");
     return NextResponse.json(unavailable);
