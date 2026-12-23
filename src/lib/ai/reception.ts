@@ -5,6 +5,7 @@ const contact = "[Kontakty Remedy](https://www.remedy.cz/#kontakt)";
 const list = "[Celý ceník](https://www.remedy.cz/cenik)";
 const booking = "[Ověřit volné termíny](https://rezervace.remedy.cz/)";
 const team = TEAM_DATA.map(m => m.name + " – " + m.role).join("\n");
+const preparation = "Vezměte si pohodlné oblečení, ve kterém se můžete volně hýbat. Pokud máte k potížím lékařskou zprávu, můžete ji přinést s sebou. Do chatu ji prosím neposílejte.";
 const phone = "+420 777 868 636";
 const options = ["Volný termín", "Ceník", "Kontakt", "Vybrat terapeuta"];
 
@@ -34,15 +35,38 @@ function service(q: string) {
 export function reception(message: string, previous = "") {
   const q = normalize(message);
   const answer = (reply: string, actions = options) => ({reply, actions});
-  if (/^(kdo jsi|co umis|co umite|kdo jste|vavrinci|jak se mas|jak se mate)[ ]*$/.test(q))
-    return answer("Jsem Vavřinec, služebně nejpomalejší člen Remedy. Mám se výborně, dnes už jsem dvakrát obrátil list v diáři. Mám se podívat na volné termíny?");
-  if (/vtip|rozesmej|pobav me/.test(q))
-    return answer("V Remedy mi doporučili pravidelný pohyb. Začal jsem ručičkami hodin. Ty už chodí, já se přidám v pondělí. 🦥");
-  if (/^(ano|jo|prosim|ano prosim)$/.test(q) && previous.includes("volné termíny?"))
-    return answer("Komu mám nahlédnout do diáře?", ["Ke Kubovi", "K Radimovi", "Oba"]);
-  if (/^(ahoj|dobry den|dobry vecer|zdravim|cau|hello|dobry den vavrinci)$/.test(q))
+  const social = q.replace(/^(ahoj|zdravim|dobry den|cau|dobry vecer)\b */, "").replace(/^vav(rinci|ro|rinecku)\b */, "");
+  if (/bojim|mam strach|nervoz|obav[ayu]|mam tremu|stydim/.test(q) &&
+      /poprve|prvni|navstev|prijit|jit k vam|ceka|tremu/.test(q) && !/bolest|boli|uraz|operac|lek[yu]|cena|kolik/.test(q))
+    return answer("To je pochopitelné. Klidně hned na začátku řekněte, z čeho máte obavy. Můžete se kdykoli zeptat, co bude následovat, nebo si říct o pauzu. Pomohlo by vědět, co si vzít s sebou?", ["Co si vzít s sebou?", "Kontakt"]);
+  if (/^(ano|jo|prosim|ano prosim|to by pomohlo|urcite)$/.test(q)) {
+    if (previous.endsWith("co si vzít s sebou?")) return answer(preparation, ["Kde vás najdu?", "Ceník", "Kontakt"]);
+    if (previous.endsWith("volné termíny?"))
+      return answer("Komu mám nahlédnout do diáře?", ["Ke Kubovi", "K Radimovi", "Oba"]);
+  }
+  if (/^(kdo jsi|co umis|co umite|kdo jste|jak se jmenujes|jsi (clovek|robot|ai)|kdo je vavrinec)$/.test(social) || /^(vavrinci|vavro)$/.test(q))
+    return answer("Vavřinec, mezi kolegy Vávra. V Remedy je nás pět. Čtyři mají šikovné ruce, já jako digitální lenochod obstarávám diář a ceník. Mám se podívat na volné termíny?");
+  if (/^(jak se (mas|mate|vede|ti vede)|jak je|jak se dnes mas|jak se mas dnes|co delas)( vavrinci)?$/.test(social))
+    return answer("Výborně, děkuju. Dnes jsem si zapsal do diáře chvilku volna a teď mám plné ruce práce s jejím dodržováním. Co by se hodilo vám?");
+  if (/^(a )?proc (jsi |zrovna |prave )*(lenochod|tak pomaly)|^nejsi (moc )?pomaly/.test(social))
+    return answer("Při přijímacím pohovoru chtěli někoho, kdo se klientům bude věnovat bez spěchu. V té disciplíně jsem neměl konkurenci.");
+  const jokes = [
+    "V Remedy mi doporučili pravidelný pohyb. Začal jsem ručičkami hodin. Ty už chodí, já se přidám v pondělí.",
+    "Založil jsem v Remedy oddíl pomalého běhu. Na ustavující schůzi jsme zatím všichni na cestě.",
+    "Kuba mě požádal, abych přišel s předstihem. Vyrazil jsem tedy včera. Dnes jsme se minuli už jen o pár minut.",
+    "Vynalezl jsem cvik na trpělivost. Výchozí poloha je vsedě. O dalším postupu vás budu včas informovat."
+  ];
+  const lastJoke = jokes.indexOf(previous);
+  if ((/vtip|rozesmej|pobav me|cimrman|rekni neco veseleho/.test(social) &&
+      !/boli|bolest|strach|nechci|bez vtip|cen[ay]|kolik|kontakt|poukaz|nevtip|neni vtip|nebylo vtip/.test(q)) ||
+      (lastJoke >= 0 && /^(a )?(jeste |dej |zkus )*(jeden|dalsi|jiny|lepsi|jeste)( prosim)?$/.test(social)))
+    return answer(jokes[(lastJoke + 1) % jokes.length], ["Ještě jeden", "Volný termín", "Ceník"]);
+  if (lastJoke >= 0 && /nic moc|slab[ey]|nepoved|neni vtip|nebylo vtip/.test(q))
+    return answer("Beru. Tenhle si škrtnu. S čím vám můžu pomoct?");
+  if ((!social && q) || q === 'hello')
     return answer("Dobrý den! Tady Vavřinec. Diář mám otevřený, kávu taky. Co pro vás můžu udělat? 🦥");
-  if (/^(dekuji|dekuju|diky|moc diky|dik|diky moc)$/.test(q)) return answer("Rádo se stalo. Ať se vám dobře hýbe! 🦥");
+  if (/^(dekuji|dekuju|diky|moc diky|dik|diky moc|moc dekuju|moc dekuji)( vavrinci| vavro)?$/.test(social))
+    return answer("Rádo se stalo. Ať se vám dobře hýbe! 🦥");
   if (/\b(adres\w*|kde (vas |se |presne )*(najd\w*|sidli\w*|jste|nachazite)|jak se k vam dostanu|poloha|lokace)\b/.test(q))
     return answer("Najdete nás na adrese Doležalovo náměstí 73/2, 591 01 Žďár nad Sázavou.\n[Mapa a kontakty](https://www.remedy.cz/#kontakt)");
   if (/oteviraci|otviraci|otevreno|otevirate|ordinacni|zavirate|provozni doba/.test(q))
@@ -56,7 +80,7 @@ export function reception(message: string, previous = "") {
       && !/termin|rezerv|objedna|volno|poukaz|zrus|storno|lek(y|u|em)?\b|tablet|bolest|operac/.test(q)) {
     const note = id === "manualni-terapie" ? PRICING_DATA.find(p => p.id === id)?.note : "";
     return answer((note ? note + "\n" : "") +
-      "Vezměte si pohodlné oblečení, ve kterém se můžete volně hýbat. Pokud máte k potížím lékařskou zprávu, můžete ji přinést s sebou. Do chatu ji prosím neposílejte.",
+      preparation,
       ["Kde vás najdu?", "Ceník", "Kontakt"]);
   }
   if (/poukaz|voucher|darkovy certifikat/.test(q) && !price)
