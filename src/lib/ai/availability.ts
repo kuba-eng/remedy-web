@@ -50,7 +50,9 @@ function loadDay(date: string) {
   const old = days.get(date);
   if (old) return old.result;
   const result = callClubspireApi("/api/1.0/timeline/day?date=" + date).then(r => {
-    if (!Array.isArray(r?.data)) throw Error("Calendar unavailable");
+    if (r?.exception) throw Error(String(r.exception).includes("Auth failed") ? "auth" : "network");
+    if (r?.error) throw Error([401,403].includes(r.error) ? "access" : r.error === 429 ? "busy" : "date");
+    if (!Array.isArray(r?.data)) throw Error("format");
     return readDay(r.data,date);
   });
   days.set(date,{until:now+15000,result});
@@ -60,6 +62,7 @@ function loadDay(date: string) {
 async function scan(people: Person[], minutes: number, signal: AbortSignal) {
   const cursor = new Date(dayKey.format(Date.now())+"T12:00:00Z");
   const found = new Map<string,Slot>();
+  let bad = 0;
   for (let n=0; n<84 && !signal.aborted;) {
     const dates: string[] = [];
     const size = n === 0 ? 1 : Math.min(7,84-n);
@@ -68,7 +71,13 @@ async function scan(people: Person[], minutes: number, signal: AbortSignal) {
       cursor.setUTCDate(cursor.getUTCDate()+1);
     }
     n += size;
-    const batch = await Promise.all(dates.map(loadDay));
+    const batch = await Promise.all(dates.map(async date=>{
+      try { return await loadDay(date); }
+      catch (e) {
+        if (!(e instanceof Error) || !["date","format"].includes(e.message) || ++bad >= 8) throw e;
+        return [];
+      }
+    }));
     for (const slots of batch) for (const slot of slots) {
       if (people.includes(slot.who) && slot.from > Date.now() && slot.to-slot.from >= minutes*60000)
         found.set(slot.who+slot.from,slot);
@@ -108,7 +117,20 @@ export async function availability(message:string, previous:string, priorUser:st
     if (!slots.length) return {reply:"Nepodařilo se mi ověřit volno na "+minutes+" minut u "+(people.length===2?"Kuby ani Radima":k?"Kuby":"Radima")+". Zkuste prosím kalendář nebo nám zavolejte.\n"+calendar,actions:other};
     const rows = slots.map(s=>s.who+" · "+label.format(s.from)+" · "+clock.format(s.from)+"–"+clock.format(s.to));
     return {reply:(specific ? "Přesný den a hodinu prosím vyberte v odkazu. Tady je přehled bez časového filtru.\n" : "")+"Podle kalendáře jsou volná tato časová okna od dneška (alespoň "+minutes+" min):\n\n"+rows.join("\n")+"\n\nČas vám zatím nedržím. Vybraný termín prosím potvrďte v kalendáři.\n"+calendar,actions:other};
-  } catch {
-    return {reply:"Teď se mi nepodařilo ověřit volno. Nechci vás poslat na návštěvu, o které by věděla jen jedna strana. Zkuste prosím kalendář přímo.\n"+calendar,actions:other};
+  } catch (e) {
+    const reasons:Record<string,string> = {
+      auth:"Přihlášení ke kalendáři se mi teď nedaří.",
+      access:"Kalendář mi teď nedovolil přečíst rozvrh.",
+      network:"Spojení s rozvrhem se mi teď nepodařilo navázat.",
+      busy:"Kalendář teď vyřizuje příliš mnoho dotazů.",
+      date:"Rozvrh pro vybrané dny se mi nepodařilo načíst.",
+      format:"Z údajů v rozvrhu teď nedokážu bezpečně vyčíst časy.",
+      Timeout:"Kalendář je dnes pomalejší než já. A to už je výkon."
+    };
+    const reason = e instanceof Error ? reasons[e.message] : undefined;
+    const direct = (i:number,name:string)=>"["+name+"](https://rezervace.remedy.cz/timeline/day?tabIdx="+i+"&criteriaTimestamp&resetFilter=true#timelineCalendar)";
+    const links = [...(people.includes("Kuba") ? [direct(2,"Masérna"), direct(0,"Cvičebna 1 – Kuba")] : []),
+      ...(people.includes("Radim") ? [direct(1,"Cvičebna 2 – Radim")] : [])];
+    return {reply:(reason ?? "Teď se mi nepodařilo ověřit volno.")+" Tady se můžete podívat přímo do diáře:\n"+links.join("\n"), actions:other};
   } finally { clearTimeout(timer); }
 }
