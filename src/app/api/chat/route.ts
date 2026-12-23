@@ -1,3 +1,4 @@
+import { reception, unavailable, usableReply } from "@/lib/ai/reception";
 import { NextResponse } from "next/server";
 import { VAVRINEC_SYSTEM_PROMPT } from "@/lib/ai/prompt";
 import { getVerifiedSlotsText } from "@/actions/clubspire";
@@ -26,13 +27,6 @@ export type ChatResponse = {
   needsHuman?: boolean;
 };
 
-const FALLBACK_RESPONSE: ChatResponse = {
-  reply: "Omlouvám se, ale momentálně se mi nedaří spojit se serverem. Zkuste to prosím za malou chvíli, nebo navštivte naši stránku s kontakty.",
-  actions: ["Kontakt"],
-  intent: "contact",
-  needsHuman: true,
-};
-
 function buildPrompt(body: ChatRequest) {
   const historyText = body.history && body.history.length > 0
     ? body.history.map(m => `${m.role === 'assistant' ? 'Ty (Vavřinec)' : 'Uživatel'}: ${m.text}`).join('\n')
@@ -57,7 +51,7 @@ function buildPrompt(body: ChatRequest) {
   ].join("\n");
 }
 
-export async function postChatToOpenClaw(body: ChatRequest): Promise<ChatResponse> {
+async function postChatToOpenClaw(body: ChatRequest): Promise<ChatResponse> {
   const prompt = buildPrompt(body);
 
   const OPENCLAW_ENDPOINT = process.env.OPENCLAW_API_URL;
@@ -69,9 +63,14 @@ export async function postChatToOpenClaw(body: ChatRequest): Promise<ChatRespons
     throw new Error("Missing API config");
   }
 
+  const url = new URL(OPENCLAW_ENDPOINT);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
+    throw new Error("Chat bridge requires HTTPS");
+  }
+
   // Zajištění správné cesty endpointu
-  const finalEndpoint = OPENCLAW_ENDPOINT.endsWith("/api/openclaw-bridge") 
-    ? OPENCLAW_ENDPOINT 
+  const finalEndpoint = OPENCLAW_ENDPOINT.replace(/\/$/, "").endsWith("/api/openclaw-bridge") 
+    ? OPENCLAW_ENDPOINT.replace(/\/$/, "") 
     : `${OPENCLAW_ENDPOINT.replace(/\/$/, '')}/api/openclaw-bridge`;
 
   // ------------------------------------------------------------------
@@ -79,6 +78,8 @@ export async function postChatToOpenClaw(body: ChatRequest): Promise<ChatRespons
   // ------------------------------------------------------------------
   const res = await fetch(finalEndpoint, {
     method: "POST",
+    signal: AbortSignal.timeout(8500),
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       "Authorization": `Bearer ${OPENCLAW_API_KEY}`
@@ -94,7 +95,12 @@ export async function postChatToOpenClaw(body: ChatRequest): Promise<ChatRespons
     throw new Error(`OpenClaw API chyba: HTTP ${res.status}`);
   }
 
-  return await res.json();
+  const result = await res.json();
+  if (!usableReply(result?.reply)) throw new Error("Invalid assistant response");
+  const actions = Array.isArray(result.actions)
+    ? result.actions.filter((a: unknown) => typeof a === "string" && a.length <= 45).slice(0, 3)
+    : [];
+  return { reply: result.reply.trim(), actions };
 }
 
 export async function POST(req: Request) {
@@ -110,9 +116,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Pole 'message' je povinné a textové." }, { status: 400 });
     }
     
+    const history = Array.isArray(body.history) ? body.history.slice(-8)
+      .filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string")
+      .map(m => ({role: m.role, text: m.text.slice(0, 1200)})) : [];
+    const last = history.at(-1);
+    const local = reception(body.message, last?.role === "assistant" ? last.text : "");
+    if (local) return NextResponse.json(local);
     const requestBody: ChatRequest = {
       message: body.message,
-      history: body.history,
+      history,
       sessionId: body.sessionId || crypto.randomUUID(),
       page: body.page,
       locale: body.locale ?? "cs",
@@ -120,7 +132,7 @@ export async function POST(req: Request) {
     };
 
     // Forward do OpenClaw vrstvy
-    let responseData = await postChatToOpenClaw(requestBody);
+    const responseData = await postChatToOpenClaw(requestBody);
 
     // AI NÁSTROJE / TOOL CALLING (Intercept)
     if (responseData.reply && responseData.reply.includes("@TOOL_CALL:")) {
@@ -146,10 +158,10 @@ export async function POST(req: Request) {
       }
     }
 
-    return NextResponse.json(responseData, { status: 200 });
+    if (responseData.reply.includes("@TOOL_CALL")) return NextResponse.json(unavailable);
+    return NextResponse.json(responseData);
   } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : String(error);
-    console.error("[CHAT API ROUTE ERROR]: ", errorMsg);
-    return NextResponse.json({ ...FALLBACK_RESPONSE, debug_error: errorMsg }, { status: 500 });
+    console.warn("[Remedy chat] fallback", error instanceof Error ? error.name : "unavailable");
+    return NextResponse.json(unavailable);
   }
 }
