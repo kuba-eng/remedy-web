@@ -6,10 +6,10 @@ const list = "[Celý ceník](https://www.remedy.cz/cenik)";
 const booking = "[Ověřit volné termíny](https://rezervace.remedy.cz/)";
 const team = TEAM_DATA.map(m => m.name + " – " + m.role).join("\n");
 const phone = "+420 777 868 636";
-const options = ["Ceník", "Kontakt", "Vybrat terapeuta"];
+const options = ["Volný termín", "Ceník", "Kontakt", "Vybrat terapeuta"];
 
 export const unavailable = {
-  reply: "Na tento dotaz teď nedokážu spolehlivě odpovědět. Napište nám na info@remedy.cz nebo zavolejte na " + phone + ".\n" + contact,
+  reply: "Tady si nejsem jistý a nerad bych vás poslal špatným směrem. Napište nám na info@remedy.cz nebo zavolejte na " + phone + ".\n" + contact,
   actions: options, needsHuman: true
 };
 
@@ -34,9 +34,15 @@ function service(q: string) {
 export function reception(message: string, previous = "") {
   const q = normalize(message);
   const answer = (reply: string, actions = options) => ({reply, actions});
+  if (/^(kdo jsi|co umis|co umite|kdo jste|vavrinci|jak se mas|jak se mate)[ ]*$/.test(q))
+    return answer("Jsem Vavřinec, služebně nejpomalejší člen Remedy. Mám se výborně, dnes už jsem dvakrát obrátil list v diáři. Mám se podívat na volné termíny?");
+  if (/vtip|rozesmej|pobav me/.test(q))
+    return answer("V Remedy mi doporučili pravidelný pohyb. Začal jsem ručičkami hodin. Ty už chodí, já se přidám v pondělí. 🦥");
+  if (/^(ano|jo|prosim|ano prosim)$/.test(q) && previous.includes("volné termíny?"))
+    return answer("Komu mám nahlédnout do diáře?", ["Ke Kubovi", "K Radimovi", "Oba"]);
   if (/^(ahoj|dobry den|dobry vecer|zdravim|cau|hello|dobry den vavrinci)$/.test(q))
-    return answer("Dobrý den, tady Vavřinec z Remedy. 🦥 Můžu poradit s výběrem terapeuta, cenou nebo cestou k nám.");
-  if (/^(dekuji|dekuju|diky|moc diky|dik|diky moc)$/.test(q)) return answer("Rádo se stalo! 🦥");
+    return answer("Dobrý den! Tady Vavřinec. Diář mám otevřený, kávu taky. Co pro vás můžu udělat? 🦥");
+  if (/^(dekuji|dekuju|diky|moc diky|dik|diky moc)$/.test(q)) return answer("Rádo se stalo. Ať se vám dobře hýbe! 🦥");
   if (/\b(adres\w*|kde (vas |se |presne )*(najd\w*|sidli\w*|jste|nachazite)|jak se k vam dostanu|poloha|lokace)\b/.test(q))
     return answer("Najdete nás na adrese Doležalovo náměstí 73/2, 591 01 Žďár nad Sázavou.\n[Mapa a kontakty](https://www.remedy.cz/#kontakt)");
   if (/oteviraci|otviraci|otevreno|otevirate|ordinacni|zavirate|provozni doba/.test(q))
@@ -61,7 +67,7 @@ export function reception(message: string, previous = "") {
     const rows = item.prices.map(p => p.label + " – " + p.price);
     if (item.id === "taping") rows.push("K ceně za čas připočítejte materiál: " + item.timeRange + ".");
     if (item.id === "manualni-terapie" && item.note) rows.push(item.note);
-    return answer([item.title + " · " + item.subtitle, ...rows, list].join("\n"), ["Volný termín", "Kontakt"]);
+    return answer([item.title + " · " + item.subtitle, ...rows, list].join("\n"), [...(item.id === "manualni-terapie" ? ["Volno u Kuby"] : item.id === "fyzio" ? ["Volno u Radima"] : ["Volný termín"]), "Kontakt"]);
   }
   if (/termin|objedna|rezerv|volno|volny cas|kdy mate cas/.test(q))
     return answer("Aktuální dostupnost najdete přímo v kalendáři Remedy. Vyberte službu a terapeuta. Zprávou v chatu termín nevzniká.\n" + booking, ["Vybrat terapeuta", "Kontakt"]);
