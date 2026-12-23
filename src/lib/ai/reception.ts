@@ -39,26 +39,24 @@ export function reception(message: string, previous = "") {
   if (/^(dekuji|dekuju|diky|moc diky|dik|diky moc)$/.test(q)) return answer("Rádo se stalo! 🦥");
   if (/\b(adres\w*|kde (vas |se |presne )*(najd\w*|sidli\w*|jste|nachazite)|jak se k vam dostanu|poloha|lokace)\b/.test(q))
     return answer("Najdete nás na adrese Doležalovo náměstí 73/2, 591 01 Žďár nad Sázavou.\n[Mapa a kontakty](https://www.remedy.cz/#kontakt)");
-  if (/oteviraci|otviraci|otevreno|otevirate|ordina[c]ni|zavirate|provozni doba/.test(q))
+  if (/oteviraci|otviraci|otevreno|otevirate|ordinacni|zavirate|provozni doba/.test(q))
     return answer("Máme otevřeno od pondělí do pátku podle objednání. Přesný čas si prosím domluvte předem.\n" + booking);
   if (/\b(kontakt\w*|telefo\w*|zavolat|cislo|e ?mail\w*|mail|spojit)\b/.test(q))
     return answer("E-mail: info@remedy.cz\nKuba: " + phone + "\nRadim: +420 776 274 111\nMartina: +420 608 314 451\nOndra: +420 731 312 777\n" + contact);
-  const id = service(q);
-  const price = /\b(cen[aiuyok]\w*|cenik|kolik (to |u vas )?(stoji|zaplatim|vyjde)|stoji|ceny|cen)\b/.test(q);
-  const followup = previous.includes("Ceny podle služby") || previous.includes(list);
-  if (price || (id && followup && /^(masaz|fyzioterapie|manualni terapie|kraniosakralni terapie|inbody|kuba|radim|martina|ondra|trenink|kinesiotaping)$/.test(q))) {
+  const id = service(q) ?? (/^a (kolik|cena)/.test(q) ? service(normalize(previous.split("\n")[0])) : undefined);
+  const price = /\b(cen[aiuyok]\w*|kolik (to |u vas )?(stoji|zaplatim|vyjde)|stoji|ceny|cen)\b/.test(q);
+  const simple = /^(masaz[e]?|fyzio(terapie)?|manualni terapie|kraniosakralni terapie|inbody|kuba|radim|martina|ondra|trenink|kinesiotaping|tejpovani)$/.test(q);
+  if (price || (id && simple)) {
     const item = PRICING_DATA.find(p => p.id === id);
     if (!item) return answer("Ceny podle služby a délky najdete v ceníku. Která služba vás zajímá?\n" + list, ["Masáž", "Fyzioterapie", "Manuální terapie"]);
-    return answer(item.title + " · " + item.subtitle + "\n" +
-      item.prices.map(p => p.label + " – " + p.price).join("\n") + "\n" + list, ["Volný termín", "Kontakt"]);
+    const rows = item.prices.map(p => p.label + " – " + p.price);
+    if (item.id === "taping") rows.push("K ceně za čas připočítejte materiál: " + item.timeRange + ".");
+    if (item.id === "manualni-terapie" && item.note) rows.push(item.note);
+    return answer([item.title + " · " + item.subtitle, ...rows, list].join("\n"), ["Volný termín", "Kontakt"]);
   }
   if (/termin|objedna|rezerv|volno|volny cas|kdy mate cas/.test(q))
     return answer("Aktuální dostupnost najdete přímo v kalendáři Remedy. Vyberte službu a terapeuta. Zprávou v chatu termín nevzniká.\n" + booking, ["Vybrat terapeuta", "Kontakt"]);
   if (/vybrat terapeut|kdo u vas|vas tym|kdo pracuje|ke komu|koho vybrat|jake sluzby|co nabizite|^terapeut|^sluzby/.test(q))
     return answer(team + "\n[Náš tým](https://www.remedy.cz/#tym)", ["Volný termín", "Ceník", "Kontakt"]);
-  if (id && /^(masaz[e]?|fyzio(terapie)?|manualni terapie|kraniosakralni terapie|inbody|kuba|radim|martina|ondra|trenink|kinesiotaping)$/.test(q)) {
-    const item = PRICING_DATA.find(p => p.id === id);
-    if (item) return answer(item.title + " – " + item.subtitle + "\n" + item.prices.map(p => p.label + " – " + p.price).join("\n") + "\n" + list + "\n" + booking);
-  }
   return null;
 }
