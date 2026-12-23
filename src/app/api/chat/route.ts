@@ -1,7 +1,7 @@
 import { reception, unavailable, usableReply } from "@/lib/ai/reception";
 import { NextResponse } from "next/server";
 import { VAVRINEC_SYSTEM_PROMPT } from "@/lib/ai/prompt";
-import { getVerifiedSlotsText } from "@/actions/clubspire";
+import { availability } from "@/lib/ai/availability";
 
 export type ChatRequest = {
   message: string;
@@ -120,6 +120,8 @@ export async function POST(req: Request) {
       .filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string")
       .map(m => ({role: m.role, text: m.text.slice(0, 1200)})) : [];
     const last = history.at(-1);
+    const live = await availability(body.message, last?.role === "assistant" ? last.text : "", history.at(-2)?.text ?? "");
+    if (live) return NextResponse.json(live);
     const local = reception(body.message, last?.role === "assistant" ? last.text : "");
     if (local) return NextResponse.json(local);
     const requestBody: ChatRequest = {
@@ -134,31 +136,9 @@ export async function POST(req: Request) {
     // Forward do OpenClaw vrstvy
     const responseData = await postChatToOpenClaw(requestBody);
 
-    // AI NÁSTROJE / TOOL CALLING (Intercept)
-    if (responseData.reply && responseData.reply.includes("@TOOL_CALL:")) {
-      const match = responseData.reply.match(/@TOOL_CALL:\s*({.*})/);
-      if (match && match[1]) {
-         try {
-           const toolData = JSON.parse(match[1]);
-           if (toolData.tool === "get_slots") {
-              const personData = toolData.person || "kuba";
-              const personName = personData.toLowerCase() === "kuba" ? "Kubu" : "Radima";
-              
-              const slotsText = await getVerifiedSlotsText(personData);
-              if (slotsText) {
-                 responseData.reply = `Tady mám aktuálně nejbližší volno pro ${personName}:\n\n${slotsText}\n\n[Rezervovat termín online](https://rezervace.remedy.cz/)`;
-              } else {
-                 responseData.reply = `Teď zrovna nemám pro ${personName} žádný ověřený zcela volný blok (podmínkou pro online rezervaci je souvislých 50 minut). Zkuste to omrknout [na webu](https://rezervace.remedy.cz/), nebo se mi ozvěte na WhatsApp a nějak Vás zkusíme vtlačit. 🦥`;
-              }
-           }
-         } catch(e) {
-           console.error("[TOOL CALING PARSE ERROR]", e);
-           responseData.reply = "Při zjišťování přesného termínu došlo k drobné technické chybě na komunikaci se serverem. Ale kouknout do [rezervací](https://rezervace.remedy.cz/) můžete teď hned oknem. 🦥";
-         }
-      }
+    if (responseData.reply.includes("@TOOL_CALL")) {
+      return NextResponse.json(await availability("Volný termín", "", ""));
     }
-
-    if (responseData.reply.includes("@TOOL_CALL")) return NextResponse.json(unavailable);
     return NextResponse.json(responseData);
   } catch (error) {
     console.warn("[Remedy chat] fallback", error instanceof Error ? error.name : "unavailable");
