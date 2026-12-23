@@ -5,6 +5,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Send, X } from "lucide-react";
 
 export type ChatRequest = {
+  aiConsent?: boolean;
+  aiHistory?: {role:"assistant"|"user"; text:string}[];
   message: string;
   history?: { role: "assistant" | "user"; text: string }[];
   sessionId: string;
@@ -17,6 +19,7 @@ export type ChatRequest = {
 };
 
 export type ChatResponse = {
+  generated?: boolean;
   reply: string;
   actions?: string[];
   intent?:
@@ -98,6 +101,8 @@ function renderMessageText(text: string, isAssistant: boolean) {
 
 export function RemedyChatWidget() {
   const [open, setOpen] = useState(false);
+  const [aiConsent, setAiConsent] = useState(false);
+  const aiHistory = useRef<NonNullable<ChatRequest["aiHistory"]>>([]);
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [quickActions, setQuickActions] = useState<string[]>(DEFAULT_QUICK_ACTIONS);
@@ -131,6 +136,8 @@ export function RemedyChatWidget() {
     try {
       const payload: ChatRequest = {
         message: value,
+        aiConsent,
+        aiHistory: aiConsent ? aiHistory.current : [],
         history: messages.slice(-8).map(m => ({ role: m.role, text: m.text })),
         sessionId: sessionId || crypto.randomUUID(),
         page: typeof window !== "undefined" ? window.location.pathname : "/",
@@ -154,6 +161,9 @@ export function RemedyChatWidget() {
       const data: ChatResponse = await res.json();
       if (typeof data?.reply !== "string" || !data.reply.trim()) throw new Error("Empty reply");
 
+      if (aiConsent && data.generated) {
+        aiHistory.current = [...aiHistory.current.slice(-2), {role:"user",text:value}, {role:"assistant",text:data.reply}];
+      } else aiHistory.current = [];
       // 3. Zobrazení odpovědi od serveru
       setMessages((prev) => [
         ...prev,
@@ -296,6 +306,15 @@ export function RemedyChatWidget() {
 
             {/* Input Area */}
             <div className="border-t border-white/10 bg-[#0A0A0A] p-4">
+              {process.env.NEXT_PUBLIC_VAVRA_AI === "enabled" && (
+                <label className="mb-2 flex gap-2 text-xs text-white/85">
+                  <input type="checkbox" checked={aiConsent} disabled={isTyping} onChange={event => {
+                    aiHistory.current = [];
+                    setAiConsent(event.target.checked);
+                  }} />
+                  Chci rozhovor s AI. Vercel a poskytovatel modelu mohou zpracovat nové zprávy a dvě předchozí výměny s AI. Nepište osobní ani zdravotní údaje.
+                </label>
+              )}
               <div className="flex items-end gap-3">
                 <label htmlFor="remedy-chat-input" className="sr-only">
                   Napište zprávu
