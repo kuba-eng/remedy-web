@@ -63,9 +63,14 @@ async function postChatToOpenClaw(body: ChatRequest): Promise<ChatResponse> {
     throw new Error("Missing API config");
   }
 
+  const url = new URL(OPENCLAW_ENDPOINT);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
+    throw new Error("Chat bridge requires HTTPS");
+  }
+
   // Zajištění správné cesty endpointu
-  const finalEndpoint = OPENCLAW_ENDPOINT.endsWith("/api/openclaw-bridge") 
-    ? OPENCLAW_ENDPOINT 
+  const finalEndpoint = OPENCLAW_ENDPOINT.replace(/\/$/, "").endsWith("/api/openclaw-bridge") 
+    ? OPENCLAW_ENDPOINT.replace(/\/$/, "") 
     : `${OPENCLAW_ENDPOINT.replace(/\/$/, '')}/api/openclaw-bridge`;
 
   // ------------------------------------------------------------------
@@ -74,6 +79,7 @@ async function postChatToOpenClaw(body: ChatRequest): Promise<ChatResponse> {
   const res = await fetch(finalEndpoint, {
     method: "POST",
     signal: AbortSignal.timeout(8500),
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       "Authorization": `Bearer ${OPENCLAW_API_KEY}`
