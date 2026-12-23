@@ -1,3 +1,5 @@
 # Test spolupráce
 
-Sdílené pokyny: doplnit
+Sdílené pokyny: AGENTS.md
+
+O sloučení změn rozhoduje výhradně vlastník repozitáře.
