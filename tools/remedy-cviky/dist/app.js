@@ -139,31 +139,71 @@ function heading(t,sub,buttons){
 function editor(){
   const empty=!state.plan.length;
   return heading('Tvůrce plánu','',button('client','UserRound',current(),'')+button('mail','Mail','Připravit e-mail','primary',empty))+
-    '<div class="grid"><section><div class="prompt"><b class="row">'+icons.Sparkles+'Co dnes klient potřebuje?</b><form class="row" id="query"><input required aria-label="Zadání plánu" maxlength="90" value="'+e(state.query)+'"><button class="primary">Sestavit '+icons.ArrowRight+'</button></form><div class="row wrap">'+button('preset:0','','Bedra','chip')+button('preset:1','','Jen vleže','chip')+button('preset:2','','Bez pomůcek','chip')+button('help','CircleHelp','Nápověda','icon')+'</div></div>'+
+    '<div class="grid"><section><div class="prompt"><b class="row">'+icons.Sparkles+'Co dnes klient potřebuje?</b><form class="row" id="query"><input required aria-label="Zadání plánu" maxlength="90" value="'+e(state.query)+'"><button class="primary">Sestavit '+icons.ArrowRight+'</button></form><div class="row wrap">'+button('preset:0','','Bedra','chip')+button('preset:1','','Jen vleže','chip')+button('preset:2','','Bez pomůcek','chip')+button('help','CircleHelp','Nápověda','icon')+'</div>'+limitsPanel()+'</div>'+
     '<div class="row spread section"><h2>Vybrané cviky　'+state.plan.length+'</h2><div class="row">'+(last?button('undo','RotateCcw','Zpět'):'')+button('choose','Plus','Přidat cvik','small')+'</div></div>'+
     (empty?'<div class="empty">Plán je zatím prázdný.</div>':state.plan.map(card).join(''))+
-    '<div class="row footactions">'+button('save','Bookmark','Uložit plán','',empty)+button('print','Printer','Tisk / PDF','primary',empty)+'</div></section>'+
+    '<div class="row footactions">'+button('save','Bookmark','Uložit plán','',empty)+button('print','Printer','Tisk / PDF','primary',empty)+'</div><div class="row spread wrap">'+button('exportplan','Files','Přenést do Karty klienta','plain small',empty)+button('history:'+state.client,'Bookmark','Historie profilu','plain small')+'</div></section>'+
     '<section class="preview"><div class="row spread"><strong class="row">'+icons.FileText+'Náhled PDF</strong><div class="row">'+tag('A4')+button('zoom','Maximize2','Zvětšit náhled','icon',empty)+'</div></div>'+
     layoutPicker()+(empty?'<div class="empty">Náhled se zobrazí po přidání cviku.</div>':paper())+
     '<div class="row spread"><small class="row"><span class="colors"></span>Smaragd a grafit</small><a class="sub" href="vzor.pdf" download="Remedy_Bedra_Smaragd.pdf">Stáhnout původní vzor ↗</a></div></section></div>';
 }
 function catalogCard(x){
   const added=state.plan.some(p=>p.id===x.id);
-  return '<article class="'+(listMode?'listrow':'panel')+'"><button class="thumb" data-act="detail:'+x.id+'" aria-label="Zobrazit '+e(x.name)+'">'+pose(x.id,1,true)+'</button><div class="grow"><div class="row wrap">'+tag(x.area)+'<small>'+e(x.position)+'</small></div><h3 style="margin-top:8px">'+e(x.name)+'</h3><small>'+e(x.dose)+'</small></div><div class="row spread '+(listMode?'':'tilefoot')+'">'+
+  return '<article class="'+(listMode?'listrow':'panel')+'"><button class="thumb" data-act="detail:'+x.id+'" aria-label="Zobrazit '+e(x.name)+'">'+pose(x.id,1,true)+'</button><div class="grow"><div class="row wrap">'+tag(x.area)+'<small>'+e(x.position)+' · '+e(effort(x))+'</small></div><h3 style="margin-top:8px">'+e(x.name)+'</h3><small>'+e(x.dose)+'</small></div><div class="row spread '+(listMode?'':'tilefoot')+'">'+
     button('detail:'+x.id,'Eye','Detail','plain small')+(x.approved?button('add:'+x.id,added?'Check':'Plus',added?'V plánu':'Přidat','small',added):button('review:'+x.id,'Pencil','Koncept','small'))+'</div></article>';
 }
+const levels=['Lehká','Střední','Náročná'];
+let facets={};
+const effort=x=>x.level||([3,4].includes(x.template)?'Střední':'Lehká');
+function choices(k,label,values,selected='',all='Vše'){
+  return '<label>'+label+'<select data-facet="'+k+'">'+(all?'<option value="">'+all+'</option>':'')+values.map(v=>{
+    const [value,name]=Array.isArray(v)?v:[v,v];
+    return '<option value="'+e(value)+'" '+(String(selected)===String(value)?'selected':'')+'>'+e(name)+'</option>';
+  }).join('')+'</select></label>';
+}
+function proposals(){
+  return [...incoming.filter(x=>!state.extra.some(o=>o.key===x.key)),...[3,4,5].filter(n=>!state.extra.some(x=>x.template===n)).map(n=>({...templates[n],template:n,url:youtube('https://youtu.be/'+ids[n]),origin:'Šablona Remedy',equipment:'Bez pomůcek',dose:'Dle domluvy s trenérem',approved:false,unassisted:true,level:effort({template:n})}))];
+}
+function allCards(){
+  return [...library().map(x=>({...x,level:effort(x),equipment:x.equipment||(x.unassisted?'Bez pomůcek':'')})),...proposals().map((x,i)=>({...x,proposal:i,id:library().length,level:effort(x)}))];
+}
 function filterResults(){
-  const items=library().filter(x=>normalize([x.name,x.area,x.position].join(' ')).includes(normalize(filter)));
-  $('#results').innerHTML=items.map(catalogCard).join('')||'<p class="empty">Žádný odpovídající cvik.</p>';
+  const all=allCards();
+  const items=all.filter(x=>RemedyPlanner.matches(x,{...facets,search:filter}));
+  $('#matches').textContent='Zobrazeno '+items.length+' z '+all.length;
+  $('#results').innerHTML=items.map(x=>{
+    if(x.proposal===undefined)return catalogCard(x);
+    const action='proposal:'+x.proposal;
+    return '<article class="'+(listMode?'listrow':'panel')+'"><button class="thumb" data-act="'+action+'" aria-label="Otevřít '+e(x.name)+'">'+pose(x.id,1,true,x)+'</button><div class="grow"><div class="row wrap">'+tag(x.area)+'<small>'+e(x.position)+' · '+e(x.level)+'</small></div><h3 style="margin-top:8px">'+e(x.name)+'</h3><small>'+e(x.equipment)+'</small></div><div class="row spread '+(listMode?'':'tilefoot')+'"><span class="pending">'+e(x.origin)+'</span>'+button(action,'Eye','Zkontrolovat','small')+'</div></article>';
+  }).join('')||'<div class="empty">Pro tento výběr tu zatím není žádný cvik.'+button('clearfilters','','Zrušit filtry','small')+'</div>';
 }
 let incoming=[],offlineInbox=false;
 function refreshInbox(){
   const target=$('#incoming');
   if(!target)return;
-  const rows=incoming.map((x,i)=>({x,i})).filter(({x})=>!state.extra.some(o=>o.key===x.key));
-  target.innerHTML='<div class="handoff"><div class="row spread wrap"><h3>Návrhy z ChatGPT　'+rows.length+'</h3>'+button('assist','Sparkles','Jak přidat video','small')+'</div>'+
-    (offlineInbox?'<p>Schránku se nepodařilo načíst. Obnovte stránku při připojení k internetu.</p>':'')+
-    rows.map(({x,i})=>'<div class="inrow"><img alt="" src="poses/'+x.key+'.png"><div class="grow"><small>'+e(x.origin)+'</small><h3>'+e(x.name)+'</h3><small>'+e(x.title)+'</small></div>'+button('incoming:'+i,'Eye','Zkontrolovat','primary')+'</div>').join('')+'</div>';
+  const all=allCards(), count=all.filter(x=>x.approved===true).length;
+  const options=key=>[...new Set(all.map(x=>x[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'cs'));
+  target.innerHTML='<div class="row wrap shelf">'+[['','Všechny',all.length],['ready','Schválené',count],['waiting','Ke kontrole',all.length-count]].map(([k,t,n],i)=>button('scope:'+i,'',t+'  '+n,'small '+((facets.status||'')===k?'primary':''))).join('')+button('assist','Sparkles','Jak přidat video','small')+'</div><div class="filterrow">'+choices('area','Oblast',options('area'),facets.area)+choices('position','Poloha',options('position'),facets.position)+choices('level','Obtížnost',levels,facets.level)+choices('gear','Pomůcky',[['none','Bez pomůcek'],['with','S pomůckou'],...options('equipment').filter(x=>normalize(x)!=='bez pomucek')],facets.gear)+'</div><div class="row spread"><small id="matches"></small>'+button('clearfilters','RotateCcw','Zrušit filtry','plain small')+'</div>'+(offlineInbox?'<p>Schránka ChatGPT není dostupná.</p>':'');
+  target.onchange=ev=>{facets[ev.target.dataset.facet]=ev.target.value;filterResults()};
+  filterResults();
+}
+function limitsPanel(){
+  const c=state.criteria||{};
+  return '<details class="rules" '+(Object.values(c).some(Boolean)?'open':'')+'><summary>Podmínky sestavy</summary><div class="filterrow">'+choices('position','Poloha',['Vleže','Vsedě','Ve stoje','Na všech čtyřech'],c.position)+choices('level','Obtížnost',levels,c.level)+choices('gear','Pomůcky',[['none','Bez pomůcek'],['with','S pomůckou']],c.gear)+choices('limit','Nejvýše cviků',[1,2,3,4,5,6],c.limit,'Bez limitu')+'</div><small>Pouze schválené cviky, od lehčích po náročnější.</small></details>';
+}
+function reviewHistory(index){
+  const s=state.saved[index],prev=state.saved.slice(index+1).find(x=>x.client===s.client);
+  const rows=RemedyPlanner.changes(s.plan,prev?.plan||[]);
+  modal(s.title,'<p>'+e(people[s.client])+' · '+e(s.when)+'</p><p class="sub">'+(prev?'Porovnání s předchozí uloženou sestavou „'+e(prev.title)+'“':'První uložená sestava tohoto profilu')+'</p>'+
+    rows.map(row=>'<div class="listrow"><div class="grow"><b>'+e(find(row.id)?.name||'Nepřístupný cvik')+'</b><br><small>'+(row.change==='Změna dávky'?e(row.before)+' → ':'')+e(row.dose)+'</small></div>'+tag(row.change)+'</div>').join('')+'<p></p>'+button('restore:'+index,'FolderOpen','Otevřít v editoru','primary'),610);
+}
+function exportPanel(){
+  let data;
+  try{data=RemedyPlanner.transfer(state.plan,library())}catch(err){toast(err.message);return}
+  modal('Přenos do Karty klienta','<p>Soubor obsahuje cviky, dávky, pokyny, pomůcky a odkazy. Jméno profilu, historii ani zadání nepřidáváme.</p><p class="sub">Používejte pouze ukázková data. Zkontrolujte i vlastní texty.</p><ol>'+data.exercises.map(x=>'<li>'+e(x.name)+' · '+e(x.dose)+'</li>').join('')+'</ol>'+button('downloadplan','FileText','Stáhnout sestavu (.json)','primary wide')+'<p>V Kartě klienta vyberte profil, otevřete Cvičení a zvolte Načíst sestavu.</p>');
+  $('[data-act=downloadplan]').onclick=()=>{
+    const a=document.createElement('a');a.download='Remedy-sestava.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  };
 }
 let openedKey='';
 function openRequested(){
@@ -194,7 +234,7 @@ function assist(url=''){
 
 function libraryScreen(){
   return heading('Knihovna cviků','Z videa vytvořte návrh a před použitím ho schvalte.',button('video','Video','Vložit YouTube','primary'))+
-    '<section id="incoming"></section><div class="row spread"><div class="search row">'+icons.Search+'<input id="search" aria-label="Hledat cvik" placeholder="Název, oblast nebo poloha" value="'+e(filter)+'"></div><div class="row">'+button('tiles','LayoutGrid','Karty','icon '+(!listMode?'active':''))+button('list','List','Seznam','icon '+(listMode?'active':''))+'</div></div><div id="results" class="'+(listMode?'panel':'library')+'" style="margin-top:20px"></div><div class="row section">'+button('editor','ArrowRight','Zpět do plánu ('+state.plan.length+')','')+'</div>';
+    '<div class="row spread"><div class="search row">'+icons.Search+'<input id="search" aria-label="Hledat cvik" placeholder="Název, oblast nebo poloha" value="'+e(filter)+'"></div><div class="row">'+button('tiles','LayoutGrid','Karty','icon '+(!listMode?'active':''))+button('list','List','Seznam','icon '+(listMode?'active':''))+'</div></div><section id="incoming"></section><div id="results" class="'+(listMode?'panel':'library')+'" style="margin-top:20px"></div><div class="row section">'+button('editor','ArrowRight','Zpět do plánu ('+state.plan.length+')','')+'</div>';
 }
 function clients(){
   return heading('Klienti','Pro zkoušení jsou k dispozici tři fiktivní profily.','')+'<section class="panel">'+people.map((p,i)=>'<div class="listrow">'+avatar(p)+'<div class="grow"><h3>'+p+'</h3><small>Uložené plány · '+state.saved.filter(s=>s.client===i).length+'</small></div>'+button('client:'+i,i===state.client?'Check':'ArrowRight',i===state.client?'V plánu':'Vybrat','small')+button('history:'+i,'Files','Historie','small')+'</div>').join('')+'</section>';
@@ -203,7 +243,7 @@ let selected=-1;
 function saved(){
   return heading('Uložené plány','Lokální kopie v tomto prohlížeči.',button('new','Plus','Nový plán','primary'))+
     '<section class="panel"><div class="row wrap">'+['Všichni',...people].map((p,i)=>button('history:'+(i-1),'',p,'small '+(selected===i-1?'active':''))).join('')+'</div>'+
-    (state.saved.map((s,i)=>selected!==-1&&s.client!==selected?'':'<div class="listrow">'+avatar(people[s.client])+'<div class="grow"><h3>'+e(s.title)+'</h3><small>'+e(people[s.client])+' · '+e(s.when)+' · Počet cviků '+s.plan.length+'</small></div>'+button('restore:'+i,'FolderOpen','Otevřít','small')+button('delete:'+i,'Trash2','Odstranit')+'</div>').join('')||'<div class="empty">Zatím tu není žádná uložená sestava.'+button('editor','PanelTop','Přejít do editoru','primary')+'</div>')+'</section>';
+    (state.saved.map((s,i)=>selected!==-1&&s.client!==selected?'':'<div class="listrow">'+avatar(people[s.client])+'<div class="grow"><h3>'+e(s.title)+'</h3><small>'+e(people[s.client])+' · '+e(s.when)+' · Počet cviků '+s.plan.length+'</small></div>'+button('compare:'+i,'Eye','Cviky a změny','small')+button('restore:'+i,'FolderOpen','Otevřít','small')+button('delete:'+i,'Trash2','Odstranit')+'</div>').join('')||'<div class="empty">Zatím tu není žádná uložená sestava.'+button('editor','PanelTop','Přejít do editoru','primary')+'</div>')+'</section>';
 }
 function render(){
   const i=tab();
@@ -214,6 +254,7 @@ function render(){
   $('#main').innerHTML='<header class="row spread"><div class="row">'+button('menu','Menu','Menu','icon mobile')+'<span class="hide">Remedy</span><span class="hide">'+icons.ChevronRight+'</span><b>'+pages[i]+'</b></div><div class="row">'+button('video','Video','Vložit YouTube','small')+button('settings','Settings2','Nastavení ukázky')+'</div></header>'+[editor,libraryScreen,clients,saved][i]();
   if(i===1){refreshInbox();filterResults();$('#search').oninput=event=>{filter=event.target.value;filterResults()}}
   if(!i){
+    $('.rules').onchange=ev=>{state.criteria??={};state.criteria[ev.target.dataset.facet]=ev.target.value;persist()};
     $('#query input').oninput=event=>state.query=event.target.value;
     $('#query').onsubmit=event=>{event.preventDefault();generate($('#query input').value)};
   }
@@ -221,9 +262,7 @@ function render(){
 }
 function generate(q){
   if(/^(bolest(i)? )?(zad|zada|krize)(,|$)/.test(normalize(q))){modal('Kterou oblast zad máte na mysli?', '<p>Upřesněte oblast v zadání. Pro bederní oblast napište „bolest beder“ a doplňte případná omezení.</p>'+button('close','','Upravit zadání','primary'));return;}
-  const unique=new Map();
-  for(const x of library())if(x.approved)unique.set(x.template>=0?x.template:x.id+100,x);
-  const next=suggest(q,[...unique.values()].filter(x=>x.id>=3||!unique.has(x.id)));
+  const next=suggest(q,library().map(x=>({...x,level:effort(x)})),state.criteria);
   if(!next.length){
     modal('Plán zůstal beze změny','<p>Pro toto zadání nemám odpovídající schválené cviky nebo nerozumím omezení. Zkuste „bolest beder, jen vleže“ nebo vyberte cviky ručně.</p>'+button('choose','LibraryBig','Vybrat z knihovny','primary'));
     return;
@@ -312,7 +351,7 @@ async function photoStore(mode,id,blob){
 function review(x){
   const tpl=x.template??-1;
   let file=null;
-  modal('Kontrola karty','<div class="row wrap">'+tag(x.origin||'Ruční popis')+videoLink(x)+button('draftview','Eye','Náhled A4','small')+'</div><p class="sub">'+e(x.title||'Porovnejte obě polohy s videem a ověřte dávku.')+'</p><div id="preview">'+pictures(x)+'</div><form id="review"><div class="fields">'+Object.keys(labels).map(k=>field(k,labels[k],x[k]??(k==='equipment'&&x.unassisted?'Bez pomůcek':''),limits[k])).join('')+'</div><label>Nahradit ilustraci • dvě fáze vedle sebe, 16∶9<input type="file" id="photo" accept="image/png,image/jpeg,image/webp"></label><p role="alert" id="warning"></p><div class="row wrap">'+button('switch','RotateCcw','Jiné video','plain')+button('draft','Bookmark','Uložit koncept','')+'<button class="primary">Schválit do knihovny</button></div></form>',780);
+  modal('Kontrola karty','<div class="row wrap">'+tag(x.origin||'Ruční popis')+videoLink(x)+(x.guide?'<a target="_blank" rel="noreferrer" href="'+e(x.guide)+'">Metodika NHS ↗</a>':'')+button('draftview','Eye','Náhled A4','small')+'</div><p class="sub">'+e(x.title||'Porovnejte obě polohy s videem a ověřte dávku.')+'</p><div id="preview">'+pictures(x)+'</div><form id="review"><div class="fields">'+Object.keys(labels).map(k=>field(k,labels[k],x[k]??(k==='equipment'&&x.unassisted?'Bez pomůcek':''),limits[k])).join('')+choices('level','Obtížnost',levels,effort(x),'').replace('data-facet','name')+'</div><label>Nahradit ilustraci • dvě fáze vedle sebe, 16∶9<input type="file" id="photo" accept="image/png,image/jpeg,image/webp"></label><p role="alert" id="warning"></p><div class="row wrap">'+button('switch','RotateCcw','Jiné video','plain')+button('draft','Bookmark','Uložit koncept','')+'<button class="primary">Schválit do knihovny</button></div></form>',780);
   const form=$('#review'),warning=$('#warning'),picker=$('#photo');
   picker.onchange=async()=>{
     file=picker.files[0];warning.textContent='';
@@ -350,7 +389,7 @@ function review(x){
     if(!form.isConnected||!dialog.open)return;
     const prev=state.extra.slice();state.extra[entry.id-3]=entry;persist();
     if(!persistent){state.extra=prev;delete form.dataset.busy;return warning.textContent='Úložiště není dostupné. Karta nebyla uložena.'}
-    filter='';render();if(approved)detail(entry.id);else go(1);
+    filter='';facets={};render();if(approved)detail(entry.id);else go(1);
   }
 }
 async function printPlan(only){
@@ -385,6 +424,11 @@ async function handle(action){
   const [cmd,arg]=action.split(':'),id=arg===undefined?undefined:Number(arg);
   const p=state.plan;
   switch(cmd){
+    case 'proposal':{const item=proposals()[id];if(item)review({...item,id:library().length});break}
+    case 'scope':facets.status=['','ready','waiting'][id];refreshInbox();break;
+    case 'clearfilters':facets={};filter='';render();break;
+    case 'compare':reviewHistory(id);break;
+    case 'exportplan':exportPanel();break;
     case 'menu': $('#side').classList.toggle('open');break;
     case 'close':dialog.close();break;
     case 'editor':go(0);break;
@@ -409,23 +453,23 @@ async function handle(action){
         last=p;state.plan=p.map((item,i)=>i===id?{...item,dose:data.dose}:item);
       });break;
     case 'preset':generate(['Bolest beder','Bedra, jen vleže','Bedra, bez pomůcek'][id]);break;
-    case 'help':modal('Jak sestavit plán','<p>Zadejte oblast, případně přidejte omezení za čárku. Například „bedra, jen vleže, bez pomůcek“. Další oblasti přibudou s vašimi schválenými kartami.</p><p>Výběr používá pravidla a pořadí knihovny. Vhodnost cviků pro klienta vždy posuďte sami.</p>');break;
+    case 'help':modal('Jak sestavit plán','<p>Zadejte oblast, případně přidejte omezení za čárku. Například „bedra, jen vleže, bez pomůcek“. Další oblasti přibudou s vašimi schválenými kartami.</p><p>V podmínkách nastavte obtížnost, polohu, pomůcky a maximální počet cviků. Při shodě mají přednost lehčí cviky. Vhodnost cviků pro klienta vždy posuďte sami.</p>');break;
     case 'client':
-      if(id===undefined)modal('Vybrat klienta','<p class="sub">Změní se jméno u aktuální sestavy. Používáme jen fiktivní profily.</p>'+people.map((p,i)=>'<div class="listrow">'+avatar(p)+'<b class="grow">'+p+'</b>'+button('client:'+i,'Check','Vybrat','small')+'</div>').join(''));
-      else{state.client=id;persist();go(0)}
+      if(id===undefined)modal('Vybrat klienta','<p class="sub">Každý ukázkový profil má svou vlastní rozepsanou sestavu.</p>'+people.map((p,i)=>'<div class="listrow">'+avatar(p)+'<b class="grow">'+p+'</b>'+button('client:'+i,'Check','Vybrat','small')+'</div>').join(''));
+      else{RemedyPlanner.switchProfile(state,id);last=null;persist();go(0)}
       break;
     case 'save':
       form('Uložit kopii plánu',field('name','Název sestavy',planTitle(),48)+'<small>'+e(current())+' · Uložení pouze v tomto prohlížeči</small>','Uložit plán',data=>{
-        state.saved.unshift({title:data.name,when:new Date().toLocaleDateString('cs-CZ'),client:state.client,query:state.query,plan:structuredClone(p)});
+        state.saved.unshift({title:data.name,when:new Date().toLocaleDateString('cs-CZ'),client:state.client,query:state.query,criteria:{...state.criteria},layout:state.layout,plan:structuredClone(p)});
         toast('Plán najdete v uložených plánech.');
       });break;
     case 'history':selected=id;go(3);break;
     case 'restore':{
-      const s=state.saved[id];state.client=s.client;state.query=s.query;state.plan=structuredClone(s.plan);last=null;persist();go(0);break;
+      const s=state.saved[id];RemedyPlanner.switchProfile(state,s.client);state.criteria={...s.criteria};state.layout=s.layout||'compact';state.query=s.query;state.plan=structuredClone(s.plan);last=null;persist();go(0);break;
     }
     case 'delete':modal('Odstranit uloženou kopii?','<p>'+e(state.saved[id].title)+'</p>'+button('confirm:'+id,'Trash2','Odstranit kopii','primary'));break;
     case 'confirm':state.saved.splice(id,1);dialog.close();persist();render();break;
-    case 'new':last=p;state.plan=[];state.query='';persist();go(0);break;
+    case 'new':last=p;state.plan=[];state.query='';state.criteria={};persist();go(0);break;
     case 'mail':mail();break;
     case 'copy':{
       const area=$('#message');area.select();
@@ -441,7 +485,7 @@ async function handle(action){
     case 'settings':
       modal('Nastavení ukázky','<p class="row"><span class="colors"></span><b>Smaragd a grafit</b></p><p>Top a logo #116248 · Legíny #30383A</p><p>'+(persistent?'Data jsou v tomto prohlížeči.':'Úložiště není dostupné.')+' Nepoužívejte osobní údaje. Obnovení smaže jen místní změny v této ukázce.</p>'+button('reset','RotateCcw','Obnovit ukázku',''));break;
     case 'reset':modal('Smazat všechny místní úpravy?','<p>Přidané cviky a uložené kopie z tohoto prohlížeče zmizí.</p>'+button('resetAll','RotateCcw','Smazat úpravy a obnovit','primary'));break;
-    case 'resetAll':photos.clear();photoStore('clear').catch(()=>{});state=initial();last=null;selected=-1;persist();go(0);break;
+    case 'resetAll':photos.clear();photoStore('clear').catch(()=>{});state=initial();facets={};last=null;selected=-1;persist();go(0);break;
   }
 }
 document.addEventListener('click',event=>{
