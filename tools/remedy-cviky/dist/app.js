@@ -56,6 +56,7 @@ function modal(title,html,width=530){
   dialog.scrollTop=0;
 }
 function pose(id,phase=1,compact=false,entry=find(id)){
+  if(entry&&!entry.photo&&/^[a-f0-9]{24}$/.test(entry.key))return '<img style="width:100%" alt="'+e(entry.name)+'" src="poses/'+entry.key+'.png">';
   if(entry&&photos.has(entry.photo))return '<div class="pose split" style="--x:'+(-100*phase)+'%;--y:0%"><img alt="Fáze cviku" src="'+e(photos.get(entry.photo))+'"></div>';
   if(id>2&&entry?.template>=0){
     id=entry.template;
@@ -66,7 +67,8 @@ function pose(id,phase=1,compact=false,entry=find(id)){
   return '<div class="pose '+(id===2?'cat':'')+'" style="--x:'+(-100*phase)+'%;--y:'+(-100*y/h)+'%"><img alt="'+e(phase?catalog[id].end:catalog[id].start)+'" src="cviky.png"></div>';
 }
 function pictures(x){
-  if(x.id>=3&&!(x.template>=0)&&!photos.has(x.photo))return [x.start,x.end].filter(Boolean).map(e).join(" • ");
+  if(x.key&&!x.photo&&/^[a-f0-9]{24}$/.test(x.key))return '<div class="both"><img alt="Výchozí poloha a provedení" src="poses/'+x.key+'.png"><div class="pics"><div><strong>'+e(x.start)+'</strong></div><div><strong>'+e(x.end)+'</strong></div></div></div>';
+  if(!x.key&&x.id>=3&&!(x.template>=0)&&!photos.has(x.photo))return [x.start,x.end].filter(Boolean).map(e).join(" • ");
   return '<div class="pics"><div>'+pose(x.id,0,false,x)+'<strong>'+e(x.start)+'</strong></div><div>'+pose(x.id,1,false,x)+'<strong>'+e(x.end)+'</strong></div></div>';
 }
 const urlOf=x=>x.id<3?source:youtube(x.url);
@@ -82,7 +84,7 @@ function paper(){
     const blocks=chunk.map(({id,dose},j)=>{
       const x=find(id);
       return '<section class="exercise"><div class="row"><span class="no">'+String(i+j+1).padStart(2,'0')+'</span><h3 class="grow">'+e(x.name)+'</h3><b>'+e(dose)+'</b></div>'+
-        (id<3?pictures(x)+'<div>'+e(x.note)+'</div>':pictures(x)+'<div class="instructions">'+e(x.note)+'<br>'+e(x.equipment||'')+' · '+videoLink(x)+' · youtu.be/'+e(x.url.split('v=')[1].replace('&t=','?t='))+'</div>')+'</section>';
+        (id<3?pictures(x)+'<div>'+e(x.note)+'</div>':pictures(x)+'<div class="instructions">'+e(x.note)+'<br>'+e(x.equipment||'')+(x.url?' · '+videoLink(x)+' · youtu.be/'+e(x.url.split('v=')[1].replace('&t=','?t=')):'')+'</div>')+'</section>';
     }).join('');
     out+='<div class="paper"><div class="page"><div class="over">UKÁZKOVÝ PLÁN　 /　 '+e(current())+'　 ·　 '+(i/per+1)+' z '+Math.ceil(state.plan.length/per)+'</div><div class="row spread"><h2>'+planTitle()+'</h2><span class="word">remedy</span></div><div class="intro">Cvičte pomalu a volně dýchejte. Rozsah pohybu i počet opakování přizpůsobte tomu, co zvládnete.</div>'+blocks+'<div class="foot row spread"><div><b>Kdy cvičení přerušit</b>Pokud se potíže zhoršují nebo se objeví nová bolest, cvik přerušte.'+(hasBase?videoLink(catalog[0]):'')+'</div>'+(hasBase?'<img src="qr.svg" alt="NHS inform">':'')+'</div></div></div>';
   }
@@ -115,9 +117,33 @@ function filterResults(){
   const items=library().filter(x=>normalize([x.name,x.area,x.position].join(' ')).includes(normalize(filter)));
   $('#results').innerHTML=items.map(catalogCard).join('')||'<p class="empty">Žádný odpovídající cvik.</p>';
 }
+let incoming=[],offlineInbox=false;
+function refreshInbox(){
+  const target=$('#incoming');
+  if(!target)return;
+  const rows=incoming.map((x,i)=>({x,i})).filter(({x})=>!state.extra.some(o=>o.key===x.key));
+  target.innerHTML='<div class="handoff"><div class="row spread wrap"><h3>Návrhy z ChatGPT　'+rows.length+'</h3>'+button('assist','Sparkles','Jak přidat video','small')+'</div>'+
+    (offlineInbox?'<p>Schránku se nepodařilo načíst. Obnovte stránku při připojení k internetu.</p>':'')+
+    rows.map(({x,i})=>'<div class="inrow"><img alt="" src="poses/'+x.key+'.png"><div class="grow"><small>'+e(x.origin)+'</small><h3>'+e(x.name)+'</h3><small>'+e(x.title)+'</small></div>'+button('incoming:'+i,'Eye','Zkontrolovat','primary')+'</div>').join('')+'</div>';
+}
+async function loadInbox(){
+  try{
+    const r=await fetch('inbox.json',{cache:'no-store'});
+    if(!r.ok)throw Error();
+    incoming=readRemedyInbox(await r.json(),parse,youtube);
+    offlineInbox=false;
+  }catch{offlineInbox=true}
+  refreshInbox();
+}
+function assist(url=''){
+  const prompt='$remedy-cvik Připrav návrh cviku včetně ilustrací do soukromé aplikace Remedy. '+(url||'Video je v příloze.');
+  modal('Rozbor v ChatGPT','<p>V ChatGPT otevřete nový chat, vložte zadání a přidejte vlastní MP4 nebo WebM bez osobních údajů. U odkazu na YouTube mohou být potřeba snímky obou poloh.</p><textarea id="task" readonly>'+e(prompt)+'</textarea><div class="row wrap">'+button('take','Copy','Kopírovat zadání','primary')+'<a href="https://chatgpt.com/" target="_blank" rel="noreferrer">Otevřít ChatGPT ↗</a></div><p>Po dokončení obnovte Knihovnu cviků. Nová karta čeká na kontrolu v návrzích. Web sám ChatGPT nespouští.</p>');
+  $('[data-act=take]').onclick=async ev=>{const b=ev.currentTarget;try{await navigator.clipboard.writeText(prompt);b.textContent='Zkopírováno'}catch{$('#task').select()}};
+}
+
 function libraryScreen(){
   return heading('Knihovna cviků','Z videa vytvořte návrh a před použitím ho schvalte.',button('video','Video','Vložit YouTube','primary'))+
-    '<div class="row spread"><div class="search row">'+icons.Search+'<input id="search" aria-label="Hledat cvik" placeholder="Název, oblast nebo poloha" value="'+e(filter)+'"></div><div class="row">'+button('tiles','LayoutGrid','Karty','icon '+(!listMode?'active':''))+button('list','List','Seznam','icon '+(listMode?'active':''))+'</div></div><div id="results" class="'+(listMode?'panel':'library')+'" style="margin-top:20px"></div><div class="row section">'+button('editor','ArrowRight','Zpět do plánu ('+state.plan.length+')','')+'</div>';
+    '<section id="incoming"></section><div class="row spread"><div class="search row">'+icons.Search+'<input id="search" aria-label="Hledat cvik" placeholder="Název, oblast nebo poloha" value="'+e(filter)+'"></div><div class="row">'+button('tiles','LayoutGrid','Karty','icon '+(!listMode?'active':''))+button('list','List','Seznam','icon '+(listMode?'active':''))+'</div></div><div id="results" class="'+(listMode?'panel':'library')+'" style="margin-top:20px"></div><div class="row section">'+button('editor','ArrowRight','Zpět do plánu ('+state.plan.length+')','')+'</div>';
 }
 function clients(){
   return heading('Klienti','Pro zkoušení jsou k dispozici tři fiktivní profily.','')+'<section class="panel">'+people.map((p,i)=>'<div class="listrow">'+avatar(p)+'<div class="grow"><h3>'+p+'</h3><small>Uložené plány · '+state.saved.filter(s=>s.client===i).length+'</small></div>'+button('client:'+i,i===state.client?'Check':'ArrowRight',i===state.client?'V plánu':'Vybrat','small')+button('history:'+i,'Files','Historie','small')+'</div>').join('')+'</section>';
@@ -135,7 +161,7 @@ function render(){
     pages.map((p,n)=>'<a title="'+p+'" href="#'+hashes[n]+'" class="'+(n===i?'active':'')+'">'+icons[['PanelTop','LibraryBig','Users','Files'][n]]+'<span>'+p+'</span></a>').join('')+'</nav><div class="grow"></div><div class="notice"><strong>Ukázkový režim</strong>Používejte jen smyšlené údaje. Změny se ukládají do tohoto prohlížeče.</div>'+
     '<div class="profile">'+avatar('Trenér Remedy')+'<div><b>Trenér Remedy</b><br><small>Remedy</small></div>'+button('settings','Settings2','Nastavení')+'</div>';
   $('#main').innerHTML='<header class="row spread"><div class="row">'+button('menu','Menu','Menu','icon mobile')+'<span class="hide">Remedy</span><span class="hide">'+icons.ChevronRight+'</span><b>'+pages[i]+'</b></div><div class="row">'+button('video','Video','Vložit YouTube','small')+button('settings','Settings2','Nastavení ukázky')+'</div></header>'+[editor,libraryScreen,clients,saved][i]();
-  if(i===1){filterResults();$('#search').oninput=event=>{filter=event.target.value;filterResults()}}
+  if(i===1){refreshInbox();filterResults();$('#search').oninput=event=>{filter=event.target.value;filterResults()}}
   if(!i){
     $('#query input').oninput=event=>state.query=event.target.value;
     $('#query').onsubmit=event=>{event.preventDefault();generate($('#query input').value)};
@@ -185,6 +211,8 @@ function importer(){
     const n=++seq,url=youtube(input.value);
     if(!url){status.textContent='Zadejte platný odkaz https na video YouTube.';return}
     const existing=state.extra.find(x=>x.url===url);
+    const ready=incoming.find(x=>x.url===url&&!state.extra.some(o=>o.key===x.key));
+    if(ready)return review({...ready,id:library().length});
     if(existing)return existing.approved?detail(existing.id):review(existing);
     const id=new URL(url).searchParams.get('v');
     let t=match(id),title='',origin='Šablona podle odkazu';
@@ -204,9 +232,10 @@ function importer(){
     }
     if(t>=0)return draft(t,origin);
     status.textContent=title?'Bez jednoznačné shody • '+title:'Název není dostupný. Zkontrolujte odkaz a přístup k videu.';
-    box.innerHTML='<div class="row wrap">'+button('chat','Sparkles','Připravit přes ChatGPT','primary')+button('manual','Pencil','Vyplnit ručně','')+'</div><label>Vybrat šablonu po kontrole videa<select><option value="">Bez výběru</option>'+templates.map((x,i)=>'<option value="'+i+'">'+e(x.name)+'</option>').join('')+'</select></label>'+videoLink({url,id:3})+'<hr>';
+    box.innerHTML='<div class="row wrap">'+button('auto','Sparkles','Zadat v ChatGPT','primary')+button('chat','','Přenést ručně','small')+button('manual','Pencil','Vyplnit ručně','')+'</div><label>Vybrat šablonu po kontrole videa<select><option value="">Bez výběru</option>'+templates.map((x,i)=>'<option value="'+i+'">'+e(x.name)+'</option>').join('')+'</select></label>'+videoLink({url,id:3})+'<hr>';
     box.querySelector('select').onchange=ev=>{if(ev.target.value)draft(+ev.target.value,'Ručně vybraná šablona')};
     box.querySelector('[data-act=manual]').onclick=()=>draft(-1,'Ruční popis');
+    box.querySelector('[data-act=auto]').onclick=()=>assist(url);
     box.querySelector('[data-act=chat]').onclick=()=>handoff(url);
   }
 }
@@ -252,7 +281,9 @@ function review(x){
     const values=Object.fromEntries(new FormData(form));
     for(const k in values)values[k]=values[k].trim();
     if(approved&&Object.values(values).includes(''))return warning.textContent='Doplňte prázdná pole.';
+    if(approved&&x.key&&!file&&![...document.querySelectorAll('#preview img')].some(im=>im.complete&&im.naturalWidth))return warning.textContent='Před schválením vyčkejte na obrázek nebo jej nahraďte.';
     if(approved&&tpl<0&&!file&&!photos.has(x.photo)&&x.origin==='Přenos z ChatGPT')return warning.textContent='Doplňte ilustraci s oběma polohami.';
+    if(x.key&&x.origin==='Testovací animace'&&approved&&!confirm('Jde o technickou ukázku. Zařadit mezi schválené cviky?'))return;
     if(!values.name)values.name='Rozpracovaný cvik';
     const entry={...x,...values,approved,unassisted:normalize(values.equipment)==='bez pomucek'};
     form.dataset.busy='1';
@@ -295,6 +326,8 @@ async function handle(action){
     case 'choose':go(1);break;
     case 'tiles':case 'list':listMode=cmd==='list';render();break;
     case 'detail':detail(id);break;
+    case 'assist':assist();break;
+    case 'incoming':if(incoming[id])review({...incoming[id],id:library().length});break;
     case 'video':importer();break;
     case 'example':$('#fetchVideo input').value='https://youtu.be/'+ids[id];$('#fetchVideo').requestSubmit();break;
     case 'review':review(find(id));break;
@@ -355,3 +388,6 @@ render();
 for(const x of state.extra)if(x.photo)photoStore('get',x.photo).then(file=>{
   if(file){photos.set(x.photo,URL.createObjectURL(file));render()}
 }).catch(()=>toast('Ilustraci se nepodařilo načíst.'));
+
+loadInbox();
+window.addEventListener('focus',loadInbox);
