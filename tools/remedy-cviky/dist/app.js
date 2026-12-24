@@ -26,7 +26,7 @@ const current=()=>people[state.client];
 let last=null,timer,filter='',listMode=false;
 const pages=['Tvůrce plánu','Knihovna cviků','Klienti','Uložené plány'];
 const hashes=['plan','knihovna','klienti','ulozene'];
-const tab=()=>Math.max(0,hashes.indexOf(location.hash.slice(1)));
+const tab=()=>Math.max(0,hashes.indexOf(location.hash.slice(1).split('/')[0]));
 function toast(msg){
   const node=$('#toast');node.textContent=msg;node.hidden=false;
   clearTimeout(timer);timer=setTimeout(()=>node.hidden=true,3200);
@@ -76,19 +76,58 @@ const videoLink=x=>urlOf(x)?'<a href="'+e(urlOf(x))+'" target="_blank" rel="noop
 function planTitle(){
   return state.plan.length&&state.plan.every(p=>find(p.id).area==='Bedra')?'Domácí cvičení pro bedra':'Domácí cvičení';
 }
+const warningText='Pokud se potíže zhorší nebo se objeví nová bolest, cvik přerušte.';
+function media(x){
+  const pic=x.tempImage||photos.get(x.photo)||(x.key&&/^[a-f0-9]{24}$/.test(x.key)&&!x.photo?'poses/'+x.key+'.png':'');
+  if(pic)return '<img class="doubleShot" src="'+e(pic)+'" alt="'+e(x.name)+'">';
+  if(x.id<3||x.template>=0)return '<div class="twin">'+pose(x.id,0,false,x)+pose(x.id,1,false,x)+'</div>';
+  return '';
+}
+function videoBlock(x){
+  const link=x.id<3?source:RemedyPrint.shortLink(x.url,youtube);
+  if(!link)return '';
+  const label=x.id<3?'NHS inform':'YouTube';
+  return '<a class="watch" href="'+e(link)+'" target="_blank" rel="noopener noreferrer" aria-label="'+e(label+' • '+x.name)+'">'+videoQr(link)+'<span>'+label+'</span></a>';
+}
+function singleSheet(x,index=0,count=1,draft=false){
+  const hasLink=urlOf(x);
+  const position=[x.position,x.equipment||(x.unassisted?'Bez pomůcek':'')].filter(Boolean).map(e).join('　•　');
+  return '<div class="paper"><div class="page solo">'+
+    '<div class="sheetHead"><b>'+(draft?'NÁVRH KE KONTROLE':'DOMÁCÍ CVIČENÍ')+'　/　'+e(x.area.toUpperCase())+(count>1?'　·　'+(index+1)+' z '+count:'')+'</b><span class="word">remedy</span></div>'+
+    '<div class="bodyText"><h2>'+e(x.name)+'</h2><div class="position">'+position+'</div>'+
+    '<div class="hero">'+media(x)+'</div>'+
+    '<div class="phases"><div><b>01　Výchozí poloha</b>'+e(x.start||'—')+'</div><div><b>02　Provedení</b>'+e(x.end||'—')+'</div></div>'+
+    '<div class="notes"><b>Na co si dát pozor</b>'+e(x.note)+'</div>'+
+    '<div class="dosage"><b>Dávkování</b><strong>'+e(x.dose)+'</strong></div>'+
+    '</div><div class="bottom"><b>Kdy cvičení přerušit</b>'+warningText+
+    (hasLink?'<div class="videoFoot"><div><a target="_blank" rel="noopener noreferrer" href="'+e(hasLink)+'">'+(x.id<3?'Videoukázky NHS inform':'Videoukázka na YouTube')+'</a>Klikněte na odkaz nebo načtěte QR kód telefonem.</div>'+videoBlock(x)+'</div>':'')+'</div></div></div>';
+}
+function compactSheet(rows,index,count,offset){
+  const blocks=rows.map((x,j)=>'<div class="mini"><div class="miniTitle"><b>'+String(offset+j+1).padStart(2,'0')+'</b><h3>'+e(x.name)+'</h3><strong>'+e(x.dose)+'</strong></div>'+
+    '<div class="miniBody"><div class="miniPic">'+media(x)+'</div><div class="miniSteps">'+
+    [x.start,x.end,x.note,x.equipment&&normalize(x.equipment)!=='bez pomucek'?x.equipment:''].filter(Boolean).map((text,k)=>'<div>'+(k===3?'<b>Pomůcky　</b>':'')+e(text)+'</div>').join('')+'</div>'+(x.id<3?'':videoBlock(x))+'</div></div>').join('');
+  return '<div class="paper"><div class="page condensed"><div class="sheetHead"><b>UKÁZKOVÝ PLÁN　/　'+e(current())+'　·　'+(index+1)+' z '+count+'</b><span class="word">remedy</span></div><div class="bodyText"><h2>'+planTitle()+'</h2>'+blocks+'</div><div class="bottom summary"><div><b>Kdy cvičení přerušit</b>'+warningText+(rows.some(x=>x.id<3)?'<a href="'+source+'" target="_blank" rel="noopener noreferrer">Videoukázky NHS inform</a>':'')+'</div>'+(rows.some(x=>x.id<3)?videoBlock(catalog[0]):'')+'</div></div></div>';
+}
 function paper(){
-  let out='';
-  const per=state.plan.some(p=>p.id>=3)?2:3;
-  for(let i=0;i<state.plan.length;i+=per){
-    const chunk=state.plan.slice(i,i+per), hasBase=chunk.some(x=>x.id<3);
-    const blocks=chunk.map(({id,dose},j)=>{
-      const x=find(id);
-      return '<section class="exercise"><div class="row"><span class="no">'+String(i+j+1).padStart(2,'0')+'</span><h3 class="grow">'+e(x.name)+'</h3><b>'+e(dose)+'</b></div>'+
-        (id<3?pictures(x)+'<div>'+e(x.note)+'</div>':pictures(x)+'<div class="instructions">'+e(x.note)+'<br>'+e(x.equipment||'')+(x.url?' · '+videoLink(x)+' · youtu.be/'+e(x.url.split('v=')[1].replace('&t=','?t=')):'')+'</div>')+'</section>';
-    }).join('');
-    out+='<div class="paper"><div class="page"><div class="over">UKÁZKOVÝ PLÁN　 /　 '+e(current())+'　 ·　 '+(i/per+1)+' z '+Math.ceil(state.plan.length/per)+'</div><div class="row spread"><h2>'+planTitle()+'</h2><span class="word">remedy</span></div><div class="intro">Cvičte pomalu a volně dýchejte. Rozsah pohybu i počet opakování přizpůsobte tomu, co zvládnete.</div>'+blocks+'<div class="foot row spread"><div><b>Kdy cvičení přerušit</b>Pokud se potíže zhoršují nebo se objeví nová bolest, cvik přerušte.'+(hasBase?videoLink(catalog[0]):'')+'</div>'+(hasBase?'<img src="qr.svg" alt="NHS inform">':'')+'</div></div></div>';
-  }
-  return out;
+  const items=state.plan.map(p=>({...find(p.id),dose:p.dose}));
+  const groups=RemedyPrint.group(items,state.layout);
+  let offset=0;
+  return groups.map((rows,i)=>{
+    const html=rows.length===1?singleSheet(rows[0],i,groups.length):compactSheet(rows,i,groups.length,offset);
+    offset+=rows.length;return html;
+  }).join('');
+}
+function layoutPicker(){
+  return '<div class="formats" role="group" aria-label="Rozložení PDF">'+['compact','single'].map((m,i)=>'<button data-act="format:'+i+'" aria-pressed="'+((state.layout||'compact')===m)+'">'+(i?'1 cvik na A4':'Až 3 cviky na A4')+'</button>').join('')+'</div>';
+}
+function openSheet(x,draft){
+  const sheet=document.createElement('dialog');
+  sheet.className='inspect';
+  sheet.innerHTML='<div class="row spread"><h2>'+(draft?'Náhled před schválením':'Samostatná karta')+'</h2><button class="small" type="button">Zpět</button></div>'+singleSheet(x,0,1,draft)+(draft?'<p class="sub">Návrh se do plánu nepřidá. Pro tisk ho nejprve schvalte.</p>':'<button class="primary wide">Tisk karty / PDF</button>');
+  document.body.append(sheet);sheet.querySelector('button').onclick=()=>sheet.close();
+  if(!draft)sheet.querySelector('.primary').onclick=()=>printPlan(x);
+  sheet.onclose=()=>sheet.remove();
+  sheet.showModal();
 }
 function card(p,i){
   const x=find(p.id);
@@ -105,7 +144,7 @@ function editor(){
     (empty?'<div class="empty">Plán je zatím prázdný.</div>':state.plan.map(card).join(''))+
     '<div class="row footactions">'+button('save','Bookmark','Uložit plán','',empty)+button('print','Printer','Tisk / PDF','primary',empty)+'</div></section>'+
     '<section class="preview"><div class="row spread"><strong class="row">'+icons.FileText+'Náhled PDF</strong><div class="row">'+tag('A4')+button('zoom','Maximize2','Zvětšit náhled','icon',empty)+'</div></div>'+
-    (empty?'<div class="empty">Náhled se zobrazí po přidání cviku.</div>':paper())+
+    layoutPicker()+(empty?'<div class="empty">Náhled se zobrazí po přidání cviku.</div>':paper())+
     '<div class="row spread"><small class="row"><span class="colors"></span>Smaragd a grafit</small><a class="sub" href="vzor.pdf" download="Remedy_Bedra_Smaragd.pdf">Stáhnout původní vzor ↗</a></div></section></div>';
 }
 function catalogCard(x){
@@ -126,6 +165,18 @@ function refreshInbox(){
     (offlineInbox?'<p>Schránku se nepodařilo načíst. Obnovte stránku při připojení k internetu.</p>':'')+
     rows.map(({x,i})=>'<div class="inrow"><img alt="" src="poses/'+x.key+'.png"><div class="grow"><small>'+e(x.origin)+'</small><h3>'+e(x.name)+'</h3><small>'+e(x.title)+'</small></div>'+button('incoming:'+i,'Eye','Zkontrolovat','primary')+'</div>').join('')+'</div>';
 }
+let openedKey='';
+function openRequested(){
+  const key=location.hash.match(/^#knihovna\/([0-9a-f]{24})$/)?.[1];
+  if(!key){openedKey='';return}
+  if(dialog.open||key===openedKey)return;
+  const saved=state.extra.find(x=>x.key===key);
+  const x=incoming.find(x=>x.key===key);
+  if(!saved&&!x)return;
+  openedKey=key;
+  if(saved?.approved)detail(saved.id);else review(saved||{...x,id:library().length});
+}
+window.addEventListener('hashchange',openRequested);
 async function loadInbox(){
   try{
     const r=await fetch('inbox.json',{cache:'no-store'});
@@ -133,7 +184,7 @@ async function loadInbox(){
     incoming=readRemedyInbox(await r.json(),parse,youtube);
     offlineInbox=false;
   }catch{offlineInbox=true}
-  refreshInbox();
+  refreshInbox();openRequested();
 }
 function assist(url=''){
   const prompt='$remedy-cvik Připrav návrh cviku včetně ilustrací do soukromé aplikace Remedy. '+(url||'Video je v příloze.');
@@ -261,7 +312,7 @@ async function photoStore(mode,id,blob){
 function review(x){
   const tpl=x.template??-1;
   let file=null;
-  modal('Kontrola karty','<div class="row wrap">'+tag(x.origin||'Ruční popis')+videoLink(x)+'</div><p class="sub">'+e(x.title||'Porovnejte obě polohy s videem a ověřte dávku.')+'</p><div id="preview">'+pictures(x)+'</div><form id="review"><div class="fields">'+Object.keys(labels).map(k=>field(k,labels[k],x[k]??(k==='equipment'&&x.unassisted?'Bez pomůcek':''),limits[k])).join('')+'</div><label>Nahradit ilustraci • dvě fáze vedle sebe, 16∶9<input type="file" id="photo" accept="image/png,image/jpeg,image/webp"></label><p role="alert" id="warning"></p><div class="row wrap">'+button('switch','RotateCcw','Jiné video','plain')+button('draft','Bookmark','Uložit koncept','')+'<button class="primary">Schválit do knihovny</button></div></form>',780);
+  modal('Kontrola karty','<div class="row wrap">'+tag(x.origin||'Ruční popis')+videoLink(x)+button('draftview','Eye','Náhled A4','small')+'</div><p class="sub">'+e(x.title||'Porovnejte obě polohy s videem a ověřte dávku.')+'</p><div id="preview">'+pictures(x)+'</div><form id="review"><div class="fields">'+Object.keys(labels).map(k=>field(k,labels[k],x[k]??(k==='equipment'&&x.unassisted?'Bez pomůcek':''),limits[k])).join('')+'</div><label>Nahradit ilustraci • dvě fáze vedle sebe, 16∶9<input type="file" id="photo" accept="image/png,image/jpeg,image/webp"></label><p role="alert" id="warning"></p><div class="row wrap">'+button('switch','RotateCcw','Jiné video','plain')+button('draft','Bookmark','Uložit koncept','')+'<button class="primary">Schválit do knihovny</button></div></form>',780);
   const form=$('#review'),warning=$('#warning'),picker=$('#photo');
   picker.onchange=async()=>{
     file=picker.files[0];warning.textContent='';
@@ -272,6 +323,10 @@ function review(x){
       if(img.width/img.height<1.6||img.width/img.height>1.95)throw Error();
       $('#preview').innerHTML='<img class="double" src="'+e(img.src)+'" alt="Dvě fáze cviku">';
     }catch{file=null;picker.value='';$('#preview').innerHTML=pictures(x);warning.textContent='Vyberte čitelný obrázek 16∶9 do 6 MB.'}
+  };
+  $('[data-act=draftview]').onclick=()=>{
+    if(file&&!$('#preview .double'))return warning.textContent='Vyčkejte na načtení ilustrace.';
+    openSheet({...x,...Object.fromEntries(new FormData(form)),tempImage:$('#preview .double')?.src,approved:false},true);
   };
   $('[data-act=switch]').onclick=importer;
   $('[data-act=draft]').onclick=()=>save(false);
@@ -298,19 +353,29 @@ function review(x){
     filter='';render();if(approved)detail(entry.id);else go(1);
   }
 }
-function printPlan(){
-  dialog.close();
-  if(!state.plan.length)return;
-  const pages=Array.from(document.querySelectorAll('main .page'));
-  if(pages.some(p=>p.querySelector('.exercise:last-of-type').getBoundingClientRect().bottom>p.querySelector('.foot').getBoundingClientRect().top)){
-    return toast('Text přesahuje stránku. Zkraťte prosím dávku nebo popis.');
-  }
-  window.print();
+async function printPlan(only){
+  if(only?only.approved!==true:!state.plan.length||state.plan.some(p=>!find(p.id)?.approved))return;
+  const target=$('#print');
+  const html=only?singleSheet(only):paper();
+  if(!html)return;
+  target.innerHTML=html;target.classList.add('checkPages');
+  const restore=()=>{target.classList.remove('checkPages');target.innerHTML=paper()};
+  try{
+    await Promise.all([...target.querySelectorAll('img')].map(img=>img.decode()));
+    const overlap=[...target.querySelectorAll('.page')].some(page=>page.querySelector('.bodyText').getBoundingClientRect().bottom+3>page.querySelector('.bottom').getBoundingClientRect().top);
+    if(overlap){
+      alert('Text přesahuje stránku. Zvolte jeden cvik na A4 nebo zkraťte popis.');return;
+    }
+    target.classList.remove('checkPages');
+    window.print();
+  }catch{alert('Tisk se nezdařil. Zkontrolujte načtení obrázků a zkuste to znovu.')}
+  finally{restore()}
 }
 function detail(id){
   const x=find(id);
   modal(x.name,'<div style="margin-top:12px" class="row">'+tag(x.area)+tag(x.position)+'</div>'+
     pictures(x)+(x.equipment?'<p>'+e(x.equipment)+'</p>':'')+'<p>'+e(x.note)+'</p><p><strong>Výchozí dávka</strong>　'+e(x.dose)+'</p><p>'+videoLink(x)+'</p>'+
+    (x.approved?button('sheet:'+id,'FileText','Samostatná karta A4','wide'):'')+
     (!x.approved?button('review:'+id,'Pencil','Upravit a zkontrolovat','primary'):state.plan.some(p=>p.id===id)?button('editor','Check','V aktuálním plánu',''):button('add:'+id,'Plus','Přidat do plánu','primary')),680);
 }
 function mail(){
@@ -369,6 +434,8 @@ async function handle(action){
       break;
     }
     case 'mailto':location.href='mailto:?subject='+encodeURIComponent($('#subject').value)+'&body='+encodeURIComponent($('#message').value);break;
+    case 'format':state.layout=id?'single':'compact';persist();render();break;
+    case 'sheet':{const item=find(id);if(item?.approved)openSheet(item,false);break}
     case 'print':printPlan();break;
     case 'zoom':modal('Náhled před tiskem',paper()+button('print','Printer','Tisk / PDF','primary wide'),795);break;
     case 'settings':
